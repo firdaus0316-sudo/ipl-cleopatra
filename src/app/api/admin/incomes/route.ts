@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb, addLog } from '@/lib/db';
 import { IncomeTransaction } from '@/types';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
-import { isIuranBulananCategory, safeTimestamp } from '@/lib/format';
+import { isIuranBulananCategory, normalizeIncomeCategory, safeTimestamp } from '@/lib/format';
 import {
   appendIncomesToSheet,
   deleteIncomeFromSheet,
@@ -358,11 +358,11 @@ export async function PUT(req: NextRequest) {
     if (action === 'edit' || (!action && (body.nominal !== undefined || body.sumber !== undefined || body.kategori !== undefined))) {
       const { tanggal, sumber, residentId, kategori, bulan, nominal, catatan } = body;
 
+      const prevInc = { ...inc, bulan: [...(inc.bulan || [])] };
       if (tanggal) inc.tanggal = tanggal.slice(0, 10);
       if (sumber) inc.sumber = sumber.trim();
       if (residentId !== undefined) inc.residentId = residentId || undefined;
-      if (kategori) inc.kategori = kategori.trim();
-      const prevInc = { ...inc, bulan: [...(inc.bulan || [])] };
+      if (kategori) inc.kategori = normalizeIncomeCategory(kategori);
       if (nominal !== undefined && Number(nominal) > 0) inc.nominal = Number(nominal);
       if (catatan !== undefined) inc.catatan = catatan.trim();
 

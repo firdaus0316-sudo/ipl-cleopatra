@@ -562,26 +562,11 @@ export default function AdminPage() {
       }
       if (proofsRes?.success) setProofs(proofsRes.data);
       if (expRes?.success) {
-        let list: ExpenseTransaction[] = expRes.data || [];
-        try {
-          const rawDel = localStorage.getItem('cleopatra_deleted_expenses');
-          if (rawDel) {
-            const delSet = new Set(JSON.parse(rawDel));
-            list = list.filter((e) => !delSet.has(e.id));
-          }
-        } catch {}
-        setExpenses(list);
+        // Selalu tampilkan data persis dari Google Sheets (Single Source of Truth) tanpa filter localStorage permanen
+        setExpenses(expRes.data || []);
       }
       if (incRes?.success) {
-        let list: IncomeTransaction[] = incRes.data || [];
-        try {
-          const rawDel = localStorage.getItem('cleopatra_deleted_incomes');
-          if (rawDel) {
-            const delSet = new Set(JSON.parse(rawDel));
-            list = list.filter((i) => !delSet.has(i.id));
-          }
-        } catch {}
-        setIncomes(list);
+        setIncomes(incRes.data || []);
       }
       if (resRes?.success) setResidents(resRes.data);
       if (matrixRes?.success) setMatrixData(matrixRes);
@@ -1061,17 +1046,12 @@ export default function AdminPage() {
       });
       const d = await res.json();
       if (d.success) {
-        try {
-          const rawDel = localStorage.getItem('cleopatra_deleted_expenses');
-          const arr: string[] = rawDel ? JSON.parse(rawDel) : [];
-          if (!arr.includes(id)) {
-            arr.push(id);
-            localStorage.setItem('cleopatra_deleted_expenses', JSON.stringify(arr));
-          }
-        } catch {}
         setExpenses((prev) => prev.filter((e) => e.id !== id));
         showToast('✓ Transaksi pengeluaran dihapus.');
-        refreshSlices(['expenses', 'dashboard']);
+        await refreshSlices(['expenses', 'dashboard']);
+        window.setTimeout(() => {
+          refreshSlices(['expenses', 'dashboard']);
+        }, 2500);
       } else {
         alert(d.error || 'Gagal menghapus pengeluaran.');
       }
@@ -1236,7 +1216,10 @@ export default function AdminPage() {
         setShowIncomeModal(false);
         setEditingIncomeId(null);
         showToast(editingIncomeId ? '✓ Kas masuk diperbarui!' : '✓ Transaksi kas masuk berhasil dicatat!');
-        refreshSlices(['incomes', 'dashboard', 'matrix']);
+        await refreshSlices(['incomes', 'dashboard', 'matrix']);
+        window.setTimeout(() => {
+          refreshSlices(['incomes', 'dashboard', 'matrix']);
+        }, 2500);
       } else {
         alert(d.error || 'Gagal menyimpan transaksi kas masuk.');
       }
@@ -1259,7 +1242,10 @@ export default function AdminPage() {
       if (d.success) {
         setIncomes((prev) => prev.map((x) => (x.id === id ? { ...x, status: 'Dibatalkan' } : x)));
         showToast('Transaksi kas masuk dibatalkan.');
-        refreshSlices(['incomes', 'dashboard', 'matrix']);
+        await refreshSlices(['incomes', 'dashboard', 'matrix']);
+        window.setTimeout(() => {
+          refreshSlices(['incomes', 'dashboard', 'matrix']);
+        }, 2500);
       } else {
         alert(d.error || 'Gagal membatalkan kas masuk di Google Sheet.');
       }
@@ -1282,17 +1268,12 @@ export default function AdminPage() {
       });
       const d = await res.json();
       if (d.success) {
-        try {
-          const rawDel = localStorage.getItem('cleopatra_deleted_incomes');
-          const arr: string[] = rawDel ? JSON.parse(rawDel) : [];
-          if (!arr.includes(id)) {
-            arr.push(id);
-            localStorage.setItem('cleopatra_deleted_incomes', JSON.stringify(arr));
-          }
-        } catch {}
         setIncomes((prev) => prev.filter((x) => x.id !== id));
         showToast('✓ Transaksi pemasukan dihapus.');
-        refreshSlices(['incomes', 'proofs', 'dashboard', 'matrix']);
+        await refreshSlices(['incomes', 'proofs', 'dashboard', 'matrix']);
+        window.setTimeout(() => {
+          refreshSlices(['incomes', 'proofs', 'dashboard', 'matrix']);
+        }, 2500);
       } else {
         alert(d.error || 'Gagal menghapus pemasukan.');
       }

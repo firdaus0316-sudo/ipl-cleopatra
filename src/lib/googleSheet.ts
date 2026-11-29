@@ -406,8 +406,9 @@ export async function fetchIncomesFromSheet(): Promise<{ success: boolean; incom
     }
 
     // Deduplikasi transaksi pemasukan:
-    // 1. Berdasarkan ID transaksi unik
-    // 2. Berdasarkan kombinasi (Blok/Warga + Bulan Tagihan) agar tidak pernah ada pembayaran ganda/ghosting untuk bulan yang sama
+    // 1. Berdasarkan ID transaksi unik (Single Source of Truth dari kolom Transaksi ID)
+    // 2. Untuk Iuran Bulanan, cegah duplikasi identik (Blok + Bulan + Nominal sama) atau baris tanpa ID resmi,
+    //    namun JANGAN menyembunyikan transaksi berbeda dengan nominal berbeda (mis. pelunasan kekurangan / edit manual).
     const seenIncIds = new Set<string>();
     const seenBlockMonth = new Map<string, IncomeTransaction>();
     const uniqueIncomes: IncomeTransaction[] = [];
@@ -420,7 +421,7 @@ export async function fetchIncomesFromSheet(): Promise<{ success: boolean; incom
       const parsed = extractNameAndBlok(inc.sumber || '');
       const blockKey = (parsed.blok || inc.residentId || inc.sumber || '').toUpperCase().replace(/\s+/g, '');
       const monthKey = Array.isArray(inc.bulan) ? inc.bulan.join(',') : inc.bulan || '';
-      const comboKey = `${blockKey}_${monthKey}`;
+      const comboKey = `${blockKey}_${monthKey}_${inc.nominal}_${inc.status}`;
 
       if (isRegularIuran && blockKey && monthKey && !inc.catatan?.toLowerCase().includes('angsuran') && !inc.catatan?.toLowerCase().includes('cicil')) {
         const existing = seenBlockMonth.get(comboKey);
@@ -1316,9 +1317,14 @@ export async function updateIncomeInSheet(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const formattedTime = formatGoogleSheetTimestamp(inc.tanggal ? new Date(inc.tanggal) : new Date());
-    const bulanStr = Array.isArray(inc.bulan) ? inc.bulan.join('; ') : inc.bulan || '';
+    const bulanArr = Array.isArray(inc.bulan) ? inc.bulan.filter(Boolean) : inc.bulan ? [String(inc.bulan)] : [];
+    const bulanStr = bulanArr.join('; ');
+    const bulanAwal = bulanArr[0] || bulanStr;
+    const bulanAkhir = bulanArr[bulanArr.length - 1] || bulanStr;
+    const jumlahBulan = bulanArr.length || 1;
+    const normalizedKat = normalizeIncomeCategory(inc.kategori);
 
-    // 1. Coba update via webhook
+    // 1. Coba update langsung baris eksisting via webhook (semua kolom relevan ikut diperbarui)
     const webhookRes = await updateRowInSheet('DataIuran', 9, inc.id, {
       1: formattedTime,
       2: namaWarga,
@@ -1326,32 +1332,39 @@ export async function updateIncomeInSheet(
       4: bulanStr,
       5: inc.nominal,
       6: inc.status === 'Dibatalkan' ? 'Dibatalkan' : 'Lunas',
-      7: normalizeIncomeCategory(inc.kategori),
+      7: normalizedKat,
+      8: inc.nominal,
       10: inc.residentId || '',
+      11: inc.status === 'Dibatalkan' ? 'Dibatalkan' : 'Aktif',
+      13: bulanAwal,
+      14: bulanAkhir,
+      15: jumlahBulan,
     });
 
-    // 2. Fallback: hapus baris lama dan tambahkan baris baru yang diperbarui
-    if (!webhookRes.success) {
-      await deleteIncomeFromSheet(inc.id);
-      await appendIncomesToSheet({
-        waktu: formattedTime,
-        namaWarga,
-        blok,
-        bulanIuran: bulanStr,
-        jumlah: inc.nominal,
-        status: inc.status === 'Dibatalkan' ? 'Dibatalkan' : 'Lunas',
-        kategori: normalizeIncomeCategory(inc.kategori),
-        tarif: inc.nominal,
-        transaksiId: inc.id,
-        wargaId: inc.residentId || '',
-        statusTransaksi: inc.status === 'Dibatalkan' ? 'Dibatalkan' : 'Aktif',
-        buktiId: inc.buktiId || '',
-        bulanAwal: Array.isArray(inc.bulan) ? inc.bulan[0] : bulanStr,
-        bulanAkhir: Array.isArray(inc.bulan) ? inc.bulan[inc.bulan.length - 1] : bulanStr,
-        jumlahBulan: Array.isArray(inc.bulan) ? inc.bulan.length : 1,
-      });
+    if (webhookRes.success) {
+      return { success: true };
     }
-    return { success: true };
+
+    // 2. Fallback: hapus baris lama dan tambahkan baris baru yang diperbarui (wajib verifikasi hasil append!)
+    await deleteIncomeFromSheet(inc.id);
+    const appendRes = await appendIncomesToSheet({
+      waktu: formattedTime,
+      namaWarga,
+      blok,
+      bulanIuran: bulanStr,
+      jumlah: inc.nominal,
+      status: inc.status === 'Dibatalkan' ? 'Dibatalkan' : 'Lunas',
+      kategori: normalizedKat,
+      tarif: inc.nominal,
+      transaksiId: inc.id,
+      wargaId: inc.residentId || '',
+      statusTransaksi: inc.status === 'Dibatalkan' ? 'Dibatalkan' : 'Aktif',
+      buktiId: inc.buktiId || '',
+      bulanAwal,
+      bulanAkhir,
+      jumlahBulan,
+    });
+    return { success: Boolean(appendRes.success), error: appendRes.error };
   } catch (err: any) {
     console.error('updateIncomeInSheet error:', err);
     return { success: false, error: err.message };
@@ -1417,12 +1430,14 @@ export async function updateExpenseInSheet(
       }),
     ]);
 
-    if (!webhookRes.success) {
-      // Fallback: hapus baris lama di DataPengeluaran dan tambahkan baris baru yang telah diperbarui
-      await deleteRowFromSheet('DataPengeluaran', 5, e.id, SHEET_GIDS.datapengeluaran);
-      await appendExpenseToSheet(e, refId);
+    if (webhookRes.success) {
+      return { success: true };
     }
-    return { success: true };
+
+    // Fallback: hapus baris lama di DataPengeluaran dan tambahkan baris baru yang telah diperbarui (wajib verifikasi hasil append!)
+    await deleteRowFromSheet('DataPengeluaran', 5, e.id, SHEET_GIDS.datapengeluaran);
+    const appendRes = await appendExpenseToSheet(e, refId);
+    return { success: Boolean(appendRes.success), error: appendRes.error };
   } catch (err: any) {
     console.error('updateExpenseInSheet error:', err);
     return { success: false, error: err.message };
