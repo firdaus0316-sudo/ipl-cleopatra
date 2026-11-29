@@ -1012,7 +1012,10 @@ export default function AdminPage() {
         setShowExpenseModal(false);
         resetExpenseForm();
         showToast(editingExpenseId ? '✓ Pengeluaran diperbarui!' : '✓ Pengeluaran berhasil dicatat!');
-        refreshSlices(['expenses', 'dashboard']);
+        await refreshSlices(['expenses', 'dashboard']);
+        window.setTimeout(() => {
+          refreshSlices(['expenses', 'dashboard']);
+        }, 2500);
       } else {
         alert(d.error || 'Gagal menyimpan transaksi pengeluaran.');
       }

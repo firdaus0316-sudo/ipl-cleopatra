@@ -525,20 +525,24 @@ export async function fetchExpensesFromSheet(): Promise<{ success: boolean; expe
     }
 
     // Deduplikasi transaksi pengeluaran:
-    // 1. Berdasarkan ID transaksi unik
-    // 2. Berdasarkan fingerprint (keterangan + nominal + tanggal) agar tidak pernah ada double transaksi pengeluaran
+    // 1. Berdasarkan ID transaksi unik (Single Source of Truth dari kolom Transaksi ID)
+    // 2. Fallback fingerprint hanya untuk baris manual tanpa Transaksi ID resmi (wajib sertakan penerima + kategori)
+    //    agar beberapa transaksi berbeda dengan keterangan/nominal/tanggal sama (mis. Gaji beberapa petugas) tidak terhapus.
     const seenIds = new Set<string>();
-    const seenExpFingerprint = new Set<string>();
+    const seenNoIdFingerprint = new Set<string>();
     const uniqueExpenses: ExpenseTransaction[] = [];
     for (const exp of expenses) {
       if (seenIds.has(exp.id)) continue;
       seenIds.add(exp.id);
 
-      const fp = `${(exp.keterangan || '').trim().toLowerCase()}_${exp.nominal}_${exp.tanggal}_${exp.status}`;
-      if (seenExpFingerprint.has(fp)) {
-        continue;
+      const isSyntheticId = /^EXP-\d{1,6}$/.test(exp.id);
+      if (isSyntheticId) {
+        const fp = `${(exp.penerima || '').trim().toLowerCase()}_${(exp.kategori || '').trim().toLowerCase()}_${(exp.keterangan || '').trim().toLowerCase()}_${exp.nominal}_${exp.tanggal}_${exp.status}`;
+        if (seenNoIdFingerprint.has(fp)) {
+          continue;
+        }
+        seenNoIdFingerprint.add(fp);
       }
-      seenExpFingerprint.add(fp);
 
       uniqueExpenses.push(exp);
     }
