@@ -205,6 +205,30 @@ export async function GET() {
     const periodTotalExpenses = periodExpenses.reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
     const periodSaldoAkhir = activePeriodSaldoAwal + periodTotalIncomes - periodTotalExpenses;
 
+    const periodExpenseByCategory: Record<string, number> = {};
+    for (const exp of periodExpenses) {
+      const cat = exp.kategori || 'Lainnya';
+      periodExpenseByCategory[cat] = (periodExpenseByCategory[cat] || 0) + (Number(exp.nominal) || 0);
+    }
+
+    const periodIncomeByCategory: Record<string, number> = {};
+    for (const inc of periodIncomes) {
+      const cat = inc.kategori || 'Iuran Bulanan';
+      periodIncomeByCategory[cat] = (periodIncomeByCategory[cat] || 0) + (Number(inc.nominal) || 0);
+    }
+
+    const periodExpenseItems = periodExpenses
+      .slice()
+      .sort((a, b) => safeTimestamp(b.tanggal) - safeTimestamp(a.tanggal))
+      .map((e) => ({
+        id: e.id,
+        tanggal: e.tanggal,
+        kategori: e.kategori,
+        nominal: e.nominal,
+        penerima: e.penerima,
+        keterangan: e.keterangan,
+      }));
+
     const periodIuranByPeriodMap: Record<string, number> = {};
     let periodTunggakanTotal = 0;
     let periodKasbonKembaliTotal = 0;
@@ -423,6 +447,9 @@ export async function GET() {
         totalPemasukan: periodTotalIncomes,
         totalPengeluaran: periodTotalExpenses,
         saldoAkhir: periodSaldoAkhir,
+        expenseByCategory: periodExpenseByCategory,
+        incomeByCategory: periodIncomeByCategory,
+        expenses: periodExpenseItems,
         incomeBreakdown: {
           byPeriod: periodIuranByPeriod,
           tunggakan: periodTunggakanTotal,

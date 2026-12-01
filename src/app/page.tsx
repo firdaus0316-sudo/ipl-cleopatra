@@ -108,6 +108,8 @@ const EXPENSE_COLORS: Record<string, string> = {
   Variabel: '#f59e0b',
   Fixed: '#10b981',
   Tetap: '#10b981',
+  'Pemindahan Dana Budgeting': '#4f46e5',
+  'Pemindahan Dana Dansos': '#e11d48',
   'Keamanan / Satpam': '#8b5cf6',
   'Kebersihan / Sampah': '#ec4899',
   'Operasional RT': '#3b82f6',
@@ -754,31 +756,35 @@ export default function PublicPage() {
     }
   }, [tab, matrixYear]);
 
-  // Calculations for Expense Pie
+  // Calculations for Expense Pie (mengikuti bulan saldo berjalan / activePeriod)
   const expenseCatEntries = useMemo(() => {
-    if (!transparencyData?.expenseByCategory) return [];
-    return Object.entries(transparencyData.expenseByCategory)
+    const sourceMap = transparencyData?.activePeriod?.expenseByCategory ?? transparencyData?.expenseByCategory;
+    if (!sourceMap) return [];
+    return Object.entries(sourceMap)
       .map(([cat, val]: [string, any]) => ({
         label: cat,
         value: Number(val),
         color: EXPENSE_COLORS[cat] || '#64748b',
       }))
-      .filter((e) => e.value > 0);
+      .filter((e) => e.value > 0)
+      .sort((a, b) => b.value - a.value);
   }, [transparencyData]);
 
   const totalExpenseForPie = useMemo(() => {
     return expenseCatEntries.reduce((sum, e) => sum + e.value, 0);
   }, [expenseCatEntries]);
 
-  // Calculations for Income Pie
+  // Calculations for Income Pie (mengikuti bulan saldo berjalan / activePeriod)
   const incomeCatEntries = useMemo(() => {
-    if (!transparencyData?.incomeByCategory) {
-      if (transparencyData?.summary?.totalPemasukan) {
-        return [{ label: 'Iuran Bulanan', value: transparencyData.summary.totalPemasukan, color: '#10b981' }];
+    const sourceMap = transparencyData?.activePeriod?.incomeByCategory ?? transparencyData?.incomeByCategory;
+    if (!sourceMap) {
+      const fallbackTotal = transparencyData?.activePeriod?.totalPemasukan ?? transparencyData?.summary?.totalPemasukan;
+      if (fallbackTotal) {
+        return [{ label: 'Iuran Bulanan', value: fallbackTotal, color: '#10b981' }];
       }
       return [];
     }
-    return Object.entries(transparencyData.incomeByCategory)
+    return Object.entries(sourceMap)
       .map(([cat, val]: [string, any]) => ({
         label: cat,
         value: Number(val),
@@ -1517,21 +1523,27 @@ export default function PublicPage() {
                 </div>
               </div>
 
-              {/* SISI KANAN: GRAFIK PIE HANYA PENGELUARAN SAJA */}
+              {/* SISI KANAN: GRAFIK PIE HANYA PENGELUARAN SAJA (MENGIKUTI BULAN SALDO BERJALAN) */}
               <div className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between">
                 <div>
-                  <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                  <div className="flex items-start justify-between gap-2 mb-4 pb-3 border-b border-slate-100">
                     <div className="flex items-center gap-2">
-                      <PieChartIcon className="w-4 h-4 text-rose-500" />
+                      <PieChartIcon className="w-4 h-4 text-rose-500 shrink-0" />
                       <div>
                         <h4 className="font-black text-slate-900 text-sm sm:text-base">
                           Posisi Kategori Pengeluaran
                         </h4>
                         <p className="text-[11px] text-slate-500">
-                          Total Pengeluaran Kas RT: <strong className="text-rose-600 font-bold">{formatRupiah(totalExpenseForPie)}</strong>
+                          Pengeluaran Bulan {transparencyData?.activePeriod?.label || 'Berjalan'}:{' '}
+                          <strong className="text-rose-600 font-bold">{formatRupiah(totalExpenseForPie)}</strong>
                         </p>
                       </div>
                     </div>
+                    {transparencyData?.activePeriod?.label && (
+                      <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                        {transparencyData.activePeriod.label}
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-col sm:flex-row items-center gap-5 pt-1">
@@ -1548,7 +1560,9 @@ export default function PublicPage() {
                     {/* Categories Breakdown List */}
                     <div className="flex-1 w-full space-y-2 text-xs">
                       {expenseCatEntries.length === 0 ? (
-                        <p className="text-slate-400 text-xs">Belum ada catatan pengeluaran.</p>
+                        <p className="text-slate-400 text-xs">
+                          Belum ada pengeluaran kas di bulan {transparencyData?.activePeriod?.label || 'berjalan'}.
+                        </p>
                       ) : (
                         <>
                           {expenseCatEntries.map((cat, i) => {
@@ -1577,13 +1591,13 @@ export default function PublicPage() {
                             );
                           })}
 
-                          {/* BARIS TOTAL KELUAR DI POSISI KOTAK MERAH */}
+                          {/* BARIS TOTAL KELUAR BULAN BERJALAN */}
                           <div className="pt-1.5 border-t border-slate-200/90">
                             <div className="p-2.5 rounded-xl bg-rose-50/90 border border-rose-200/90 flex items-center justify-between gap-2 shadow-2xs">
                               <div className="flex items-center gap-2">
                                 <span className="w-2.5 h-2.5 rounded-full bg-rose-600 shrink-0"></span>
                                 <span className="font-extrabold text-slate-900 text-xs uppercase tracking-wide">
-                                  Total Keluar
+                                  Total Keluar ({transparencyData?.activePeriod?.label || 'Bulan Ini'})
                                 </span>
                               </div>
                               <div className="text-right shrink-0">
@@ -1600,6 +1614,40 @@ export default function PublicPage() {
                       )}
                     </div>
                   </div>
+
+                  {/* Rincian Pengeluaran Bulan Berjalan */}
+                  {(transparencyData?.activePeriod?.expenses || []).length > 0 && (
+                    <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Rincian Pengeluaran {transparencyData?.activePeriod?.label} ({transparencyData.activePeriod.expenses.length} transaksi)
+                      </div>
+                      <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                        {transparencyData.activePeriod.expenses.map((exp: any) => (
+                          <div
+                            key={exp.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50/90 border border-slate-100 text-[11px]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-800 truncate">{exp.keterangan}</div>
+                              <div className="text-[10px] text-slate-500 truncate">
+                                {formatDateIndo(exp.tanggal)} • {exp.kategori}
+                              </div>
+                            </div>
+                            <span className="font-black text-rose-600 shrink-0 whitespace-nowrap">
+                              -{formatRupiah(exp.nominal)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="text-[10px] text-slate-400 mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
+                  <span>Akumulasi Pengeluaran Thn {transparencyData?.activePeriod?.year || 2026}:</span>
+                  <span className="font-bold text-slate-600">
+                    {formatRupiah(transparencyData?.summary?.totalPengeluaran || 0)}
+                  </span>
                 </div>
               </div>
             </div>
