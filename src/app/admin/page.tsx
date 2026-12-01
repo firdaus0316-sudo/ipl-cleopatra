@@ -1678,7 +1678,10 @@ export default function AdminPage() {
         alert(d.message || 'Tutup buku dan pindah bulan berhasil diproses!');
         setShowRolloverModal(false);
         setSelectedTargetPeriod(rolloverTargetMonth);
-        refreshAll(true, rolloverTargetMonth);
+        await refreshAll(true, rolloverTargetMonth);
+        window.setTimeout(() => {
+          refreshAll(false, rolloverTargetMonth);
+        }, 2500);
       } else {
         alert(d.error || 'Gagal memproses tutup buku.');
       }
@@ -8176,31 +8179,55 @@ export default function AdminPage() {
             {(() => {
               const sourcePeriodLabel = getPeriodNameIndoHelper(rolloverSourcePeriod);
               const nextPeriodLabel = getPeriodNameIndoHelper(rolloverTargetMonth);
+              const sourceYear = Number(rolloverSourcePeriod.slice(0, 4)) || 2026;
 
-              // 1. Saldo Awal Periode yang Ditutup
+              const getEffectiveIncPeriod = (inc: IncomeTransaction): string => {
+                const bList = Array.isArray(inc.bulan) ? inc.bulan : inc.bulan ? [String(inc.bulan)] : [];
+                for (const b of bList) {
+                  const norm = normalizePeriodCode(b);
+                  if (/^\d{4}-\d{2}$/.test(norm)) return norm;
+                }
+                if (inc.tanggal) {
+                  const normTgl = normalizePeriodCode(inc.tanggal.slice(0, 7));
+                  if (/^\d{4}-\d{2}$/.test(normTgl)) return normTgl;
+                }
+                return '';
+              };
+
+              // 1. Saldo Awal Periode yang Ditutup:
+              //    - Gunakan catatan Saldo Awal khusus periode tsb bila sudah pernah tutup buku,
+              //    - Jika belum, hitung otomatis mutasi carry-forward kumulatif (Saldo Awal Dasar + seluruh kas masuk s/d bulan sebelumnya - seluruh kas keluar s/d bulan sebelumnya).
+              const baseSaldoAwal = Number(dashboardData?.stats?.saldoAwal ?? settings?.saldoAwal) || 0;
               const histEntry = saldoAwalHistory.find((s) => s.periode === rolloverSourcePeriod);
               const calculatedSourceSaldoAwal = histEntry
                 ? histEntry.jumlah
-                : rolloverSourcePeriod === (settings?.periodeAktif || '2026-11')
-                ? Number(settings?.saldoAwal) || 0
-                : Number(settings?.saldoAwal) || 0;
+                : (() => {
+                    const priorIncomes = incomes
+                      .filter((i) => {
+                        if (i.status !== 'Sah') return false;
+                        const p = getEffectiveIncPeriod(i);
+                        return Boolean(p && p < rolloverSourcePeriod);
+                      })
+                      .reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
+                    const priorExpenses = expenses
+                      .filter((e) => {
+                        if (e.status !== 'Sah') return false;
+                        const p = e.tanggal ? normalizePeriodCode(e.tanggal.slice(0, 7)) : '';
+                        return Boolean(p && p < rolloverSourcePeriod);
+                      })
+                      .reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
+                    return baseSaldoAwal + priorIncomes - priorExpenses;
+                  })();
 
-              // 2. Pemasukan Sah Khusus Periode Terpilih
+              // 2. Pemasukan Sah Khusus Periode Terpilih (pakai helper isIncomeInPeriod agar 100% sinkron dengan Dashboard & Laporan)
               const sourceIncomesTotal = incomes
-                .filter((i) => {
-                  if (i.status !== 'Sah') return false;
-                  const bList = Array.isArray(i.bulan) ? i.bulan : i.bulan ? [i.bulan] : [];
-                  if (bList.length > 0) {
-                    return bList.some((b) => b.includes(rolloverSourcePeriod) || b.toLowerCase().includes(sourcePeriodLabel.toLowerCase()));
-                  }
-                  return Boolean(i.tanggal && i.tanggal.startsWith(rolloverSourcePeriod));
-                })
-                .reduce((sum, i) => sum + i.nominal, 0);
+                .filter((i) => i.status === 'Sah' && isIncomeInPeriod(i, rolloverSourcePeriod, sourceYear))
+                .reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
 
               // 3. Pengeluaran Sah Khusus Periode Terpilih
               const sourceExpensesTotal = expenses
                 .filter((e) => e.status === 'Sah' && Boolean(e.tanggal && e.tanggal.startsWith(rolloverSourcePeriod)))
-                .reduce((sum, e) => sum + e.nominal, 0);
+                .reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
 
               // 4. Saldo Akhir Periode Terpilih yang Otomatis Dimutasikan ke Periode Baru
               const calculatedSaldoAkhir = calculatedSourceSaldoAwal + sourceIncomesTotal - sourceExpensesTotal;

@@ -256,29 +256,68 @@ export async function fetchResidentsFromSheet(): Promise<{ success: boolean; res
 
 /**
  * 2. Fetch Saldo Awal (Sheet SaldoAwal, GID 469058426)
+ *
+ * Penting (Anti Dobel Hitung):
+ * - `saldoAwal` yang dikembalikan adalah Saldo Awal DASAR (awal pembukuan / serah terima, bukan hasil mutasi tutup buku bulanan),
+ *   karena `Saldo Kas Utama Saat Ini` dihitung kumulatif = `saldoAwalDasar + totalPemasukanAllTime - totalPengeluaranAllTime`.
+ * - Baris mutasi tutup buku bulanan (contoh: "Saldo Awal Bulan Desember 2026 (Pindahan Kas November 2026)" / ID `SA-ROLLOVER-YYYY-MM`)
+ *   tetap disimpan di `entries` (`saldoAwalHistory`) untuk tampilan Riwayat Saldo Awal & acuan saldo awal periode masing-masing bulan.
  */
-export async function fetchSaldoAwalFromSheet(): Promise<{ success: boolean; saldoAwal: number; entries: SaldoAwalEntry[]; error?: string }> {
+export async function fetchSaldoAwalFromSheet(): Promise<{
+  success: boolean;
+  saldoAwal: number;
+  latestRolloverSaldo?: number;
+  entries: SaldoAwalEntry[];
+  error?: string;
+}> {
   try {
     const csvText = await fetchCsvByGid(SHEET_GIDS.saldoawal);
     const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
     const entries: SaldoAwalEntry[] = [];
-    let latestSaldo = 11745000;
+    let baseSaldoAwal: number | null = null;
+    let firstValidSaldo: number | null = null;
+    let latestRolloverSaldo: number | undefined = undefined;
+
+    const extractPeriodFromDesc = (desc: string): string => {
+      if (!desc) return '';
+      const monthNames =
+        '(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)';
+      const m = desc.match(new RegExp(`(?:bulan\\s+)?${monthNames}\\s+(\\d{4})`, 'i'));
+      if (m) {
+        return normalizePeriodCode(`${m[1]} ${m[2]}`);
+      }
+      const codeMatch = desc.match(/\b(20\d{2}-\d{2})\b/);
+      return codeMatch ? codeMatch[1] : '';
+    };
 
     for (let i = 1; i < lines.length; i++) {
       const cols = parseCsvLine(lines[i]);
       if (cols.length < 3) continue;
       const tanggalRaw = cols[0];
-      const keterangan = cols[1];
-      const jumlahRaw = cols[2].replace(/[^0-9]/g, '');
-      const transaksiId = cols[3] || `SA-${i}`;
+      const keterangan = (cols[1] || '').trim();
+      const jumlahRaw = cols[2].replace(/[^0-9-]/g, '');
+      const transaksiId = (cols[3] || `SA-${i}`).trim();
       const jumlah = jumlahRaw ? parseInt(jumlahRaw, 10) : 0;
 
-      if (jumlah > 0) {
-        latestSaldo = jumlah;
-      }
-
       const isoDate = parseDateFlexible(tanggalRaw);
-      const periode = isoDate.slice(0, 7); // e.g. "2026-11"
+      const isRollover =
+        transaksiId.startsWith('SA-ROLLOVER-') ||
+        /pindahan\s+kas|tutup\s+buku|saldo\s+awal\s+bulan/i.test(keterangan);
+
+      // Prioritaskan periode dari ID SA-ROLLOVER-YYYY-MM, lalu dari keterangan ("Bulan Desember 2026"), lalu dari tanggal
+      const idPeriodMatch = transaksiId.match(/^SA-ROLLOVER-(\d{4}-\d{2})$/);
+      const descPeriod = extractPeriodFromDesc(keterangan);
+      const periode = idPeriodMatch?.[1] || (isRollover && descPeriod ? descPeriod : isoDate.slice(0, 7));
+
+      if (firstValidSaldo === null && jumlah > 0) {
+        firstValidSaldo = jumlah;
+      }
+      if (!isRollover && jumlah > 0) {
+        baseSaldoAwal = jumlah;
+      }
+      if (isRollover) {
+        latestRolloverSaldo = jumlah;
+      }
 
       entries.push({
         id: transaksiId,
@@ -291,9 +330,19 @@ export async function fetchSaldoAwalFromSheet(): Promise<{ success: boolean; sal
       });
     }
 
+    // Urutkan riwayat dari periode terbaru ke terlama agar mutasi terakhir muncul di paling atas
+    entries.sort((a, b) => {
+      const pCmp = (b.periode || '').localeCompare(a.periode || '');
+      if (pCmp !== 0) return pCmp;
+      return (b.tanggal || '').localeCompare(a.tanggal || '');
+    });
+
+    const resolvedBaseSaldo = baseSaldoAwal ?? firstValidSaldo ?? 11745000;
+
     return {
       success: true,
-      saldoAwal: latestSaldo,
+      saldoAwal: resolvedBaseSaldo,
+      latestRolloverSaldo,
       entries,
     };
   } catch (err: any) {
@@ -1693,6 +1742,30 @@ export async function appendSaldoAwalToSheet(entry: {
     escapeGsheetCell(entry.transaksiId),
   ].join(',');
   return appendRowsToSheet('SaldoAwal', [row]);
+}
+
+export async function upsertSaldoAwalRolloverToSheet(entry: {
+  tanggal: string;
+  keterangan: string;
+  jumlah: number;
+  transaksiId: string;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const formattedTime = formatGoogleSheetTimestamp(entry.tanggal ? new Date(entry.tanggal) : new Date());
+    // Coba update baris rollover periode yang sama jika sudah pernah ditutup sebelumnya
+    const updateRes = await updateRowInSheet('SaldoAwal', 4, entry.transaksiId, {
+      1: formattedTime,
+      2: escapeGsheetCell(entry.keterangan),
+      3: entry.jumlah || 0,
+    });
+    if (updateRes.success) {
+      return { success: true };
+    }
+    const appendRes = await appendSaldoAwalToSheet(entry);
+    return { success: Boolean(appendRes.success), error: appendRes.error };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
 }
 
 // 10.3 RiwayatPelunasan
