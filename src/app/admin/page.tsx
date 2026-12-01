@@ -231,7 +231,7 @@ export default function AdminPage() {
   const [budgetingFormJenis, setBudgetingFormJenis] = useState<BudgetingTransactionType>('pemindahan');
   const [budgetingFormTanggal, setBudgetingFormTanggal] = useState(new Date().toISOString().slice(0, 10));
   const [budgetingFormPeriodeTarget, setBudgetingFormPeriodeTarget] = useState('2026-12');
-  const [budgetingFormKategoriPos, setBudgetingFormKategoriPos] = useState('Cadangan Umum');
+  const [budgetingFormKategoriPos, setBudgetingFormKategoriPos] = useState('Fixed');
   const [budgetingFormNominal, setBudgetingFormNominal] = useState('');
   const [budgetingFormPihak, setBudgetingFormPihak] = useState('');
   const [budgetingFormKet, setBudgetingFormKet] = useState('');
@@ -1956,7 +1956,9 @@ export default function AdminPage() {
       setBudgetingFormJenis('realisasi');
       setBudgetingFormTanggal(new Date().toISOString().split('T')[0]);
       setBudgetingFormPeriodeTarget(presetPlan.periodeTarget || defaultNextPeriod);
-      setBudgetingFormKategoriPos(presetPlan.kategoriPos || 'Operasional');
+      setBudgetingFormKategoriPos(
+        (presetPlan.kategoriPos || '').toLowerCase().startsWith('variab') ? 'Variabel' : 'Fixed'
+      );
       setBudgetingFormNominal(String(presetPlan.nominal || ''));
       setBudgetingFormPihak(presetPlan.pihakTerkait || '');
       setBudgetingFormKet(presetPlan.keterangan || '');
@@ -1970,13 +1972,7 @@ export default function AdminPage() {
     setBudgetingFormJenis(jenis);
     setBudgetingFormTanggal(new Date().toISOString().split('T')[0]);
     setBudgetingFormPeriodeTarget(defaultNextPeriod);
-    setBudgetingFormKategoriPos(
-      jenis === 'pemindahan'
-        ? 'Cadangan Anggaran'
-        : jenis === 'kembalikan'
-          ? 'Pengembalian Sisa'
-          : 'Gaji & Honor'
-    );
+    setBudgetingFormKategoriPos('Fixed');
     setBudgetingFormNominal('');
     setBudgetingFormPihak(
       jenis === 'pemindahan'
@@ -2049,7 +2045,7 @@ export default function AdminPage() {
           tanggal: budgetingFormTanggal,
           periodeTarget: budgetingFormPeriodeTarget,
           jenis: budgetingFormJenis,
-          kategoriPos: budgetingFormKategoriPos.trim() || 'Operasional',
+          kategoriPos: budgetingFormKategoriPos.trim() || 'Fixed',
           nominal: nominalVal,
           pihakTerkait: budgetingFormPihak.trim(),
           keterangan: budgetingFormKet.trim(),
@@ -10057,13 +10053,12 @@ export default function AdminPage() {
                     setBudgetingFormJenis(jenis);
                     setBudgetingFormPlanId('');
                     if (jenis === 'pemindahan') {
-                      setBudgetingFormKategoriPos('Cadangan Anggaran');
                       if (!budgetingFormPihak) setBudgetingFormPihak('Bendahara / Pos Anggaran RT 011');
                     } else if (jenis === 'kembalikan') {
-                      setBudgetingFormKategoriPos('Pengembalian Sisa');
                       setBudgetingFormPihak('Kas Utama RT 011');
-                    } else if (budgetingFormKategoriPos === 'Cadangan Anggaran' || budgetingFormKategoriPos === 'Pengembalian Sisa') {
-                      setBudgetingFormKategoriPos('Gaji & Honor');
+                    }
+                    if (budgetingFormKategoriPos !== 'Fixed' && budgetingFormKategoriPos !== 'Variabel') {
+                      setBudgetingFormKategoriPos('Fixed');
                     }
                   }}
                   className={`py-2 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer ${
@@ -10143,15 +10138,8 @@ export default function AdminPage() {
                     onChange={(e) => setBudgetingFormKategoriPos(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
                   >
-                    <option value="Cadangan Anggaran">Cadangan Anggaran</option>
-                    <option value="Gaji & Honor">Gaji &amp; Honor</option>
-                    <option value="Keamanan & Kebersihan">Keamanan &amp; Kebersihan</option>
-                    <option value="Listrik & Air">Listrik &amp; Air</option>
-                    <option value="Perbaikan & Pemeliharaan">Perbaikan &amp; Pemeliharaan</option>
-                    <option value="Operasional">Operasional</option>
-                    <option value="Acara / Sosial">Acara / Sosial</option>
-                    <option value="Pengembalian Sisa">Pengembalian Sisa</option>
-                    <option value="Lainnya">Lainnya</option>
+                    <option value="Fixed">Fixed</option>
+                    <option value="Variabel">Variabel</option>
                   </select>
                 </div>
 
