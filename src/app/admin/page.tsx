@@ -467,7 +467,18 @@ export default function AdminPage() {
   const [showBelumBayarModal, setShowBelumBayarModal] = useState(false);
   const [searchBelumBayar, setSearchBelumBayar] = useState('');
   const [hoveredChartDay, setHoveredChartDay] = useState<any>(null);
-  const [selectedTargetPeriod, setSelectedTargetPeriod] = useState<string>('2026-11');
+  const [selectedTargetPeriod, setSelectedTargetPeriod] = useState<string>('AUTO');
+  const selectedTargetPeriodRef = React.useRef<string>('AUTO');
+  const matrixYearRef = React.useRef<number>(2026);
+  const dashboardReqSeqRef = React.useRef<number>(0);
+
+  useEffect(() => {
+    selectedTargetPeriodRef.current = selectedTargetPeriod;
+  }, [selectedTargetPeriod]);
+
+  useEffect(() => {
+    matrixYearRef.current = matrixYear;
+  }, [matrixYear]);
 
   // Check existing session cookie on server & install crash shield
   useEffect(() => {
@@ -507,16 +518,18 @@ export default function AdminPage() {
     setIsRefreshing(true);
     try {
       const ts = Date.now();
-      const periodParam = overridePeriod || selectedTargetPeriod || '2026-11';
+      const periodParam = overridePeriod || selectedTargetPeriodRef.current || 'AUTO';
+      const activeYear = matrixYearRef.current || 2026;
+      const reqSeq = ++dashboardReqSeqRef.current;
       const opts = { cache: 'no-store' as RequestCache };
 
       const [dashRes, proofsRes, expRes, incRes, resRes, matrixRes, settRes, kasbonRes, tunggakanRes, dansosRes, budgetingRes] = await Promise.all([
-        fetch(`/api/admin/dashboard?targetPeriod=${periodParam}&year=${matrixYear}&_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
+        fetch(`/api/admin/dashboard?targetPeriod=${periodParam}&year=${activeYear}&_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/proofs?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/expenses?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/incomes?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/residents?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
-        fetch(`/api/admin/billing-matrix?year=${matrixYear}&_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
+        fetch(`/api/admin/billing-matrix?year=${activeYear}&_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/settings?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/kasbon?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/tunggakan?_t=${ts}`, opts).then((r) => r.json()).catch(() => null),
@@ -532,9 +545,13 @@ export default function AdminPage() {
         return;
       }
 
-      if (dashRes?.success) {
+      if (dashRes?.success && reqSeq >= dashboardReqSeqRef.current) {
         setDashboardData(dashRes);
         if (dashRes.saldoAwalHistory) setSaldoAwalHistory(dashRes.saldoAwalHistory);
+        if (periodParam === 'AUTO' && dashRes.stats?.periodeAktif) {
+          selectedTargetPeriodRef.current = dashRes.stats.periodeAktif;
+          setSelectedTargetPeriod(dashRes.stats.periodeAktif);
+        }
       }
       if (dansosRes?.success && Array.isArray(dansosRes.data)) {
         setDansosList(dansosRes.data);
@@ -601,18 +618,24 @@ export default function AdminPage() {
     if (!isAuthenticated) return;
     try {
       const ts = Date.now();
-      const periodParam = selectedTargetPeriod || '2026-11';
+      const periodParam = selectedTargetPeriodRef.current || 'AUTO';
+      const activeYear = matrixYearRef.current || 2026;
       const opts = { cache: 'no-store' as RequestCache };
       const tasks: Promise<void>[] = [];
 
       if (targets.includes('dashboard')) {
+        const reqSeq = ++dashboardReqSeqRef.current;
         tasks.push(
-          fetch(`/api/admin/dashboard?targetPeriod=${periodParam}&year=${matrixYear}&_t=${ts}`, opts)
+          fetch(`/api/admin/dashboard?targetPeriod=${periodParam}&year=${activeYear}&_t=${ts}`, opts)
             .then((r) => r.json())
             .then((dashRes) => {
-              if (dashRes?.success) {
+              if (dashRes?.success && reqSeq >= dashboardReqSeqRef.current) {
                 setDashboardData(dashRes);
                 if (dashRes.saldoAwalHistory) setSaldoAwalHistory(dashRes.saldoAwalHistory);
+                if (periodParam === 'AUTO' && dashRes.stats?.periodeAktif) {
+                  selectedTargetPeriodRef.current = dashRes.stats.periodeAktif;
+                  setSelectedTargetPeriod(dashRes.stats.periodeAktif);
+                }
               }
             })
             .catch(() => {})
@@ -707,15 +730,19 @@ export default function AdminPage() {
   };
 
   const handleChangeTargetPeriod = async (newPeriod: string) => {
+    selectedTargetPeriodRef.current = newPeriod;
     setSelectedTargetPeriod(newPeriod);
+    const reqSeq = ++dashboardReqSeqRef.current;
     try {
       const ts = Date.now();
-      const res = await fetch(`/api/admin/dashboard?targetPeriod=${newPeriod}&year=${matrixYear}&_t=${ts}`, {
+      const activeYear = matrixYearRef.current || 2026;
+      const res = await fetch(`/api/admin/dashboard?targetPeriod=${newPeriod}&year=${activeYear}&_t=${ts}`, {
         cache: 'no-store',
       });
       const data = await res.json();
-      if (data?.success) {
+      if (data?.success && reqSeq >= dashboardReqSeqRef.current) {
         setDashboardData(data);
+        if (data.saldoAwalHistory) setSaldoAwalHistory(data.saldoAwalHistory);
       }
     } catch (err) {
       console.error('Error changing target period:', err);
@@ -723,20 +750,23 @@ export default function AdminPage() {
   };
 
   const handleYearChange = async (newYear: number) => {
+    matrixYearRef.current = newYear;
     setMatrixYear(newYear);
-    let newPeriod = selectedTargetPeriod;
-    if (selectedTargetPeriod !== 'ALL') {
-      const monthPart = selectedTargetPeriod.includes('-') ? selectedTargetPeriod.split('-')[1] : '11';
+    let newPeriod = selectedTargetPeriodRef.current;
+    if (newPeriod !== 'ALL' && newPeriod !== 'AUTO') {
+      const monthPart = newPeriod.includes('-') ? newPeriod.split('-')[1] : '12';
       newPeriod = `${newYear}-${monthPart}`;
+      selectedTargetPeriodRef.current = newPeriod;
       setSelectedTargetPeriod(newPeriod);
     }
+    const reqSeq = ++dashboardReqSeqRef.current;
     try {
       const ts = Date.now();
       const [dashRes, matrixRes] = await Promise.all([
         fetch(`/api/admin/dashboard?targetPeriod=${newPeriod}&year=${newYear}&_t=${ts}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
         fetch(`/api/admin/billing-matrix?year=${newYear}&_t=${ts}`, { cache: 'no-store' }).then((r) => r.json()).catch(() => null),
       ]);
-      if (dashRes?.success) setDashboardData(dashRes);
+      if (dashRes?.success && reqSeq >= dashboardReqSeqRef.current) setDashboardData(dashRes);
       if (matrixRes?.success) setMatrixData(matrixRes);
     } catch (err) {
       console.error('Error changing year:', err);
@@ -765,7 +795,7 @@ export default function AdminPage() {
       document.removeEventListener('visibilitychange', syncLive);
       window.clearInterval(liveTimer);
     };
-  }, [isAuthenticated]);
+  }, [isAuthenticated, selectedTargetPeriod, matrixYear]);
 
   // Sync with Google Sheets
   const handleSyncGoogleSheet = async () => {
@@ -1623,9 +1653,9 @@ export default function AdminPage() {
   // ROLLOVER MONTH (TUTUP BUKU BULANAN BERDASARKAN PERIODE PILIHAN)
   const handleOpenRolloverModal = () => {
     const initialSource =
-      selectedTargetPeriod && selectedTargetPeriod !== 'ALL'
+      selectedTargetPeriod && selectedTargetPeriod !== 'ALL' && selectedTargetPeriod !== 'AUTO'
         ? selectedTargetPeriod
-        : settings?.periodeAktif || '2026-11';
+        : dashboardData?.stats?.periodeAktif || settings?.periodeAktif || '2026-12';
     const nextP = getNextPeriodHelper(initialSource);
 
     setRolloverSourcePeriod(initialSource);
@@ -1677,6 +1707,7 @@ export default function AdminPage() {
       if (d.success) {
         alert(d.message || 'Tutup buku dan pindah bulan berhasil diproses!');
         setShowRolloverModal(false);
+        selectedTargetPeriodRef.current = rolloverTargetMonth;
         setSelectedTargetPeriod(rolloverTargetMonth);
         await refreshAll(true, rolloverTargetMonth);
         window.setTimeout(() => {
@@ -2837,9 +2868,13 @@ export default function AdminPage() {
                     {formatRupiah(dashboardData.stats.saldoKas)}
                   </div>
                 </div>
-                <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <span>Saldo Awal:</span>
-                  <span className="font-semibold text-slate-700">{formatRupiah(dashboardData.stats.saldoAwal)}</span>
+                <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <span>
+                    Saldo Awal{dashboardData.stats.isPeriodAll ? '' : ` (${dashboardData.stats.periodePemasukanLabel})`}:
+                  </span>
+                  <span className="font-semibold text-slate-700">
+                    {formatRupiah(dashboardData.stats.saldoAwalPeriode ?? dashboardData.stats.saldoAwal)}
+                  </span>
                 </div>
               </div>
 

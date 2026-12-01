@@ -11,7 +11,9 @@ import {
   appendExpenseToSheet,
   fetchIncomesFromSheet,
   fetchProofsFromSheet,
-  fetchResidentsFromSheet, fetchSaldoAwalFromSheet,
+  fetchResidentsFromSheet,
+  fetchSaldoAwalFromSheet,
+  computeOpeningBalanceForPeriod,
   syncAllDbNamesWithMaster,
   reconcileVerifiedProofsToIncomes,
   fetchDansosFromSheets,
@@ -57,6 +59,7 @@ export async function GET(req: NextRequest) {
     let sheetIncOk = false;
     let sheetProofsOk = false;
     let sheetVoidedIds: string[] = [];
+    let latestRolloverPeriod: string | undefined = undefined;
     try {
       const [kasbonRes, wRes, nwRes, pelunasanMap, expRes, resRes, incRes, proofsRes, saldoRes] = await Promise.all([
         fetchKasbonFromSheet().catch(() => ({ success: false, kasbon: [] as any[] })),
@@ -67,15 +70,22 @@ export async function GET(req: NextRequest) {
         fetchResidentsFromSheet().catch(() => ({ success: false, residents: [] as any[] })),
         fetchIncomesFromSheet().catch(() => ({ success: false, incomes: [] as any[], voidedIds: [] as string[] })),
         fetchProofsFromSheet().catch(() => ({ success: false, proofs: [] as any[] })),
-        fetchSaldoAwalFromSheet().catch(() => ({ success: false, saldoAwal: db.settings.saldoAwal })),
+        fetchSaldoAwalFromSheet().catch(() => ({ success: false, saldoAwal: db.settings.saldoAwal, entries: [] as any[] })),
       ]);
       sheetExpOk = Boolean(expRes.success);
       sheetKasbonOk = Boolean(kasbonRes.success);
       sheetIncOk = Boolean(incRes.success);
       sheetProofsOk = Boolean(proofsRes.success);
       sheetVoidedIds = incRes.voidedIds || [];
-      if (saldoRes.success && saldoRes.saldoAwal) {
-        db.settings.saldoAwal = saldoRes.saldoAwal;
+      if (saldoRes.success) {
+        if (saldoRes.saldoAwal) db.settings.saldoAwal = saldoRes.saldoAwal;
+        if (Array.isArray((saldoRes as any).entries) && (saldoRes as any).entries.length > 0) {
+          db.saldoAwalHistory = (saldoRes as any).entries;
+        }
+        if ((saldoRes as any).latestRolloverPeriod) {
+          latestRolloverPeriod = (saldoRes as any).latestRolloverPeriod;
+          db.settings.periodeAktif = latestRolloverPeriod;
+        }
       }
 
       if (kasbonRes.success && kasbonRes.kasbon.length > 0) {
@@ -248,8 +258,9 @@ export async function GET(req: NextRequest) {
     // ==========================================
     // 1. TARGET vs REALISASI IURAN BULANAN PER PERIODE
     // ==========================================
-    const defaultPeriodCode = db.settings.periodeAktif || '2026-11';
-    const activePeriodCode = requestedTargetPeriod || defaultPeriodCode;
+    const defaultPeriodCode = latestRolloverPeriod || db.settings.periodeAktif || new Date().toISOString().slice(0, 7);
+    const activePeriodCode =
+      requestedTargetPeriod && requestedTargetPeriod !== 'AUTO' ? requestedTargetPeriod : defaultPeriodCode;
     const isAll = activePeriodCode === 'ALL';
 
     // Hitung Pemasukan & Pengeluaran Berdasarkan Tahun Berjalan & Periode Pilihan (Dengan Proteksi Anti-NaN & Anti-Error)
@@ -268,6 +279,15 @@ export async function GET(req: NextRequest) {
     const totalIncomesAllTime = validIncomes.reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
     const totalExpensesAllTime = validExpenses.reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
     const saldoKas = (Number(db.settings.saldoAwal) || 0) + totalIncomesAllTime - totalExpensesAllTime;
+    const saldoAwalPeriode = isAll
+      ? Number(db.settings.saldoAwal) || 0
+      : computeOpeningBalanceForPeriod(
+          activePeriodCode,
+          Number(db.settings.saldoAwal) || 0,
+          saldoAwalHistory,
+          validIncomes,
+          validExpenses
+        );
 
     const periodePemasukanLabel = isAll ? `Semua Bulan (${requestedYear})` : getPeriodLabel(normalizePeriodCode(activePeriodCode));
 
@@ -550,6 +570,8 @@ export async function GET(req: NextRequest) {
         // KAS RIIL RT (Mengikuti tahun & periode berjalan yang dipilih)
         saldoKas,
         saldoAwal: db.settings.saldoAwal,
+        saldoAwalPeriode,
+        latestRolloverPeriod: latestRolloverPeriod || activePeriodCode,
         totalPemasukan: totalPemasukanPeriode,
         totalPemasukanPeriode,
         totalPemasukanTahun,

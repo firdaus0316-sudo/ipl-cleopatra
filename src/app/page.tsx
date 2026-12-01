@@ -1086,164 +1086,207 @@ export default function PublicPage() {
         {/* ============================================================ */}
         {tab === 'dashboard' && (
           <div className="space-y-6">
-            {/* 1. TIGA KARTU UTAMA KAS RIIL RT */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm hover:shadow transition">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    Saldo Kas RT Saat Ini
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                    <Wallet className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl sm:text-3xl font-black text-emerald-600 mt-2 tracking-tight">
-                  {formatRupiah(transparencyData?.summary?.saldoAkhir ?? saldoKas)}
-                </div>
-                <div className="text-[11px] text-slate-400 mt-1 flex items-center gap-1">
-                  <span>Saldo Awal: {formatRupiah(transparencyData?.summary?.saldoAwal || 0)}</span>
-                </div>
-              </div>
+            {/* 1. TIGA KARTU UTAMA KAS RIIL RT (MENGIKUTI BULAN MUTASI SALDO AKTIF) */}
+            {(() => {
+              const ap = transparencyData?.activePeriod;
+              const activePeriodLabel = ap?.label || 'Bulan Berjalan';
+              const activePeriodYear = ap?.year || 2026;
+              const periodMasuk = ap ? ap.totalPemasukan : (transparencyData?.summary?.totalPemasukan || 0);
+              const periodKeluar = ap ? ap.totalPengeluaran : (transparencyData?.summary?.totalPengeluaran || 0);
+              const periodSaldoAwal = ap ? ap.saldoAwal : (transparencyData?.summary?.saldoAwal || 0);
+              const periodBreakdown = ap?.incomeBreakdown || transparencyData?.incomeBreakdown;
+              const periodDonasi = periodBreakdown?.donasiLainnya || 0;
+              const periodNonIuranKat = (periodBreakdown?.nonIuranKategori || []) as { kategori: string; nominal: number }[];
+              const periodTunggakan = periodBreakdown?.tunggakan || 0;
+              const periodKasbon = periodBreakdown?.kasbonKembali || 0;
 
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm hover:shadow transition flex flex-col justify-between">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      Total Kas Masuk
-                    </span>
-                    <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-                      <TrendingUp className="w-4 h-4" />
+              return (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm hover:shadow transition flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                            Saldo Kas RT Saat Ini
+                          </span>
+                          <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                            <Wallet className="w-4 h-4" />
+                          </div>
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-emerald-600 mt-2 tracking-tight">
+                          {formatRupiah(transparencyData?.summary?.saldoAkhir ?? saldoKas)}
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                        <span>Saldo Awal {activePeriodLabel}:</span>
+                        <span className="font-bold text-slate-700">{formatRupiah(periodSaldoAwal)}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm hover:shadow transition flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                            Total Kas Masuk
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200 shrink-0">
+                            {activePeriodLabel}
+                          </span>
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-blue-600 mt-2 tracking-tight">
+                          {formatRupiah(periodMasuk)}
+                        </div>
+                        {periodBreakdown && (
+                          <div className="text-[11px] text-slate-500 mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            {(periodBreakdown.byPeriod || []).length > 0 ? (
+                              (periodBreakdown.byPeriod || []).map(
+                                (item: { period: string; label: string; nominal: number }, idx: number) => (
+                                  <span key={item.period} className="font-semibold text-emerald-700">
+                                    {idx > 0 ? '• ' : ''}Iuran {item.label}: {formatRupiah(item.nominal)}
+                                  </span>
+                                )
+                              )
+                            ) : (
+                              <span className="text-slate-400">Belum ada iuran masuk di {activePeriodLabel}</span>
+                            )}
+                            {periodTunggakan > 0 && (
+                              <span className="font-semibold text-amber-700">
+                                • Tunggakan: {formatRupiah(periodTunggakan)}
+                              </span>
+                            )}
+                            {periodDonasi > 0 && (
+                              <span className="font-semibold text-purple-700">
+                                • Donasi/Lain: {formatRupiah(periodDonasi)}
+                              </span>
+                            )}
+                            {periodKasbon > 0 && (
+                              <span className="font-semibold text-cyan-700">
+                                • Kembali Kasbon: {formatRupiah(periodKasbon)}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
+                        <span>Akumulasi Thn {activePeriodYear}:</span>
+                        <span className="font-bold text-slate-600">{formatRupiah(transparencyData?.summary?.totalPemasukan || 0)}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm hover:shadow transition flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                            Total Kas Keluar
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                            {activePeriodLabel}
+                          </span>
+                        </div>
+                        <div className="text-2xl sm:text-3xl font-black text-rose-600 mt-2 tracking-tight">
+                          {formatRupiah(periodKeluar)}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1">
+                          Operasional, satpam, sampah &amp; alokasi pos
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
+                        <span>Akumulasi Thn {activePeriodYear}:</span>
+                        <span className="font-bold text-slate-600">{formatRupiah(transparencyData?.summary?.totalPengeluaran || 0)}</span>
+                      </div>
                     </div>
                   </div>
-                  <div className="text-2xl sm:text-3xl font-black text-blue-600 mt-2 tracking-tight">
-                    {formatRupiah(transparencyData?.summary?.totalPemasukan || 0)}
-                  </div>
-                </div>
-                {transparencyData?.incomeBreakdown ? (
-                  <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    {(transparencyData.incomeBreakdown.byPeriod || []).map(
-                      (item: { period: string; label: string; nominal: number }, idx: number) => (
-                        <span key={item.period} className="font-semibold text-emerald-700">
-                          {idx > 0 ? '• ' : ''}Iuran {item.label}: {formatRupiah(item.nominal)}
-                        </span>
-                      )
-                    )}
-                    {(transparencyData.incomeBreakdown.tunggakan || 0) > 0 && (
-                      <span className="font-semibold text-amber-700">
-                        • Tunggakan: {formatRupiah(transparencyData.incomeBreakdown.tunggakan)}
-                      </span>
-                    )}
-                    {(transparencyData.incomeBreakdown.donasiLainnya || 0) > 0 && (
-                      <span className="font-semibold text-purple-700">
-                        • Donasi/Lain: {formatRupiah(transparencyData.incomeBreakdown.donasiLainnya)}
-                      </span>
-                    )}
-                    {(transparencyData.incomeBreakdown.kasbonKembali || 0) > 0 && (
-                      <span className="font-semibold text-cyan-700">
-                        • Kembali Kasbon: {formatRupiah(transparencyData.incomeBreakdown.kasbonKembali)}
-                      </span>
-                    )}
-                  </div>
-                ) : (
-                  <div className="text-[11px] text-slate-400 mt-1">
-                    Iuran bulanan &amp; donasi terverifikasi
-                  </div>
-                )}
-              </div>
 
-              <div className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-5 shadow-sm hover:shadow transition">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                    Total Kas Keluar
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center">
-                    <TrendingDown className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl sm:text-3xl font-black text-rose-600 mt-2 tracking-tight">
-                  {formatRupiah(transparencyData?.summary?.totalPengeluaran || 0)}
-                </div>
-                <div className="text-[11px] text-slate-400 mt-1">
-                  Operasional, satpam, sampah & kasbon
-                </div>
-              </div>
-            </div>
-
-            {/* KPI CARD BARU: PENERIMAAN DI LUAR IURAN BULANAN REGULER (TETAP MASUK TOTAL KAS MASUK) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Kartu Kiri: Donasi / Dana Hibah, THR, Kegiatan, Lainnya */}
-              <div className="bg-white border border-purple-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block">
-                        Donasi / Hibah &amp; Kategori Non-Iuran
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        Di luar Iuran Bulanan &amp; Tunggakan (tetap masuk Total Kas Masuk)
-                      </span>
+                  {/* KPI CARD BARU: PENERIMAAN DI LUAR IURAN BULANAN (MENGIKUTI BULAN MUTASI SALDO AKTIF) */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Kartu Kiri: Donasi / Dana Hibah, THR, Kegiatan, Lainnya */}
+                    <div className="bg-white border border-purple-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block">
+                              Donasi / Hibah &amp; Kategori Non-Iuran
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              Di luar Iuran Bulanan &amp; Tunggakan (tetap masuk Total Kas Masuk)
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
+                            {activePeriodLabel}
+                          </span>
+                        </div>
+                        <div className="text-2xl font-black text-purple-700 mt-2 tracking-tight">
+                          {formatRupiah(periodDonasi)}
+                        </div>
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          {periodNonIuranKat.length > 0 ? (
+                            periodNonIuranKat.map((item) => (
+                              <span
+                                key={item.kategori}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-200/70 text-[11px] font-bold text-purple-900"
+                              >
+                                <span>{item.kategori}:</span>
+                                <span>{formatRupiah(item.nominal)}</span>
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[11px] text-slate-400">
+                              Belum ada penerimaan Donasi / THR / Kegiatan di {activePeriodLabel}.
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1 border-t border-slate-100/80">
+                          <span>Akumulasi Thn {activePeriodYear} (Non-Iuran):</span>
+                          <span className="font-bold text-slate-600">{formatRupiah(transparencyData?.incomeBreakdown?.donasiLainnya || 0)}</span>
+                        </div>
+                      </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200 shrink-0">
-                      Masuk Kas RT
-                    </span>
-                  </div>
-                  <div className="text-2xl font-black text-purple-700 mt-2 tracking-tight">
-                    {formatRupiah(transparencyData?.incomeBreakdown?.donasiLainnya || 0)}
-                  </div>
-                </div>
-                <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
-                  {(transparencyData?.incomeBreakdown?.nonIuranKategori || []).length > 0 ? (
-                    (transparencyData.incomeBreakdown.nonIuranKategori as { kategori: string; nominal: number }[]).map((item) => (
-                      <span
-                        key={item.kategori}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-purple-50 border border-purple-200/70 text-[11px] font-bold text-purple-900"
-                      >
-                        <span>{item.kategori}:</span>
-                        <span>{formatRupiah(item.nominal)}</span>
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-[11px] text-slate-400">
-                      Belum ada penerimaan Donasi / THR / Kegiatan.
-                    </span>
-                  )}
-                </div>
-              </div>
 
-              {/* Kartu Kanan: Pelunasan Tunggakan & Pengembalian Kasbon Masuk Kas */}
-              <div className="bg-white border border-amber-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block">
-                        Pelunasan Tunggakan &amp; Kasbon Masuk
-                      </span>
-                      <span className="text-[10px] text-slate-400">
-                        Terpisah dari Iuran Bulanan &amp; Donasi (tetap masuk Total Kas Masuk)
-                      </span>
+                    {/* Kartu Kanan: Pelunasan Tunggakan & Pengembalian Kasbon Masuk Kas */}
+                    <div className="bg-white border border-amber-200/80 rounded-2xl p-4 sm:p-5 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold text-slate-600 uppercase tracking-wider block">
+                              Pelunasan Tunggakan &amp; Kasbon Masuk
+                            </span>
+                            <span className="text-[10px] text-slate-400">
+                              Terpisah dari Iuran Bulanan &amp; Donasi (tetap masuk Total Kas Masuk)
+                            </span>
+                          </div>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                            {activePeriodLabel}
+                          </span>
+                        </div>
+                        <div className="text-2xl font-black text-amber-700 mt-2 tracking-tight">
+                          {formatRupiah(periodTunggakan + periodKasbon)}
+                        </div>
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-slate-100 space-y-2">
+                        <div className="flex flex-wrap gap-1.5">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                            <span>Bayar Tunggakan:</span>
+                            <span>{formatRupiah(periodTunggakan)}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-50 border border-cyan-200 text-[11px] font-bold text-cyan-900">
+                            <span>Pengembalian Kasbon:</span>
+                            <span>{formatRupiah(periodKasbon)}</span>
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 flex items-center justify-between pt-1 border-t border-slate-100/80">
+                          <span>Akumulasi Thn {activePeriodYear} (Tunggakan &amp; Kasbon):</span>
+                          <span className="font-bold text-slate-600">
+                            {formatRupiah((transparencyData?.incomeBreakdown?.tunggakan || 0) + (transparencyData?.incomeBreakdown?.kasbonKembali || 0))}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
-                      Masuk Kas RT
-                    </span>
                   </div>
-                  <div className="text-2xl font-black text-amber-700 mt-2 tracking-tight">
-                    {formatRupiah((transparencyData?.incomeBreakdown?.tunggakan || 0) + (transparencyData?.incomeBreakdown?.kasbonKembali || 0))}
-                  </div>
-                </div>
-                <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap gap-1.5">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
-                    <span>Bayar Tunggakan:</span>
-                    <span>{formatRupiah(transparencyData?.incomeBreakdown?.tunggakan || 0)}</span>
-                  </span>
-                  {(transparencyData?.incomeBreakdown?.kasbonKembali || 0) > 0 && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-50 border border-cyan-200 text-[11px] font-bold text-cyan-900">
-                      <span>Pengembalian Kasbon:</span>
-                      <span>{formatRupiah(transparencyData?.incomeBreakdown?.kasbonKembali || 0)}</span>
-                    </span>
-                  )}
-                </div>
-              </div>
-            </div>
+                </>
+              );
+            })()}
 
             {/* POS DANA KHUSUS DI DASHBOARD WARGA: KAS KECIL DANSOS (TERPISAH DARI KAS UTAMA) */}
             <div className="bg-white border border-rose-200/90 rounded-2xl p-4 sm:p-5 shadow-sm">

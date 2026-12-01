@@ -267,6 +267,7 @@ export async function fetchSaldoAwalFromSheet(): Promise<{
   success: boolean;
   saldoAwal: number;
   latestRolloverSaldo?: number;
+  latestRolloverPeriod?: string;
   entries: SaldoAwalEntry[];
   error?: string;
 }> {
@@ -277,6 +278,7 @@ export async function fetchSaldoAwalFromSheet(): Promise<{
     let baseSaldoAwal: number | null = null;
     let firstValidSaldo: number | null = null;
     let latestRolloverSaldo: number | undefined = undefined;
+    let latestRolloverPeriod: string | undefined = undefined;
 
     const extractPeriodFromDesc = (desc: string): string => {
       if (!desc) return '';
@@ -315,8 +317,11 @@ export async function fetchSaldoAwalFromSheet(): Promise<{
       if (!isRollover && jumlah > 0) {
         baseSaldoAwal = jumlah;
       }
-      if (isRollover) {
-        latestRolloverSaldo = jumlah;
+      if (isRollover && /^\d{4}-\d{2}$/.test(periode)) {
+        if (!latestRolloverPeriod || periode >= latestRolloverPeriod) {
+          latestRolloverPeriod = periode;
+          latestRolloverSaldo = jumlah;
+        }
       }
 
       entries.push({
@@ -343,11 +348,64 @@ export async function fetchSaldoAwalFromSheet(): Promise<{
       success: true,
       saldoAwal: resolvedBaseSaldo,
       latestRolloverSaldo,
+      latestRolloverPeriod,
       entries,
     };
   } catch (err: any) {
     return { success: false, saldoAwal: 11745000, entries: [], error: err.message };
   }
+}
+
+/**
+ * Menghitung Saldo Awal untuk suatu periode (YYYY-MM):
+ * - Jika sudah ada baris mutasi Tutup Buku khusus periode tsb di `saldoAwalHistory`, gunakan nilainya.
+ * - Jika belum, hitung carry-forward kumulatif = `baseSaldoAwal + seluruh kas masuk sebelum periode tsb - seluruh kas keluar sebelum periode tsb`.
+ */
+export function computeOpeningBalanceForPeriod(
+  targetPeriod: string,
+  baseSaldoAwal: number,
+  saldoAwalEntries: SaldoAwalEntry[],
+  incomes: IncomeTransaction[],
+  expenses: ExpenseTransaction[]
+): number {
+  const normTarget = normalizePeriodCode(targetPeriod);
+  if (!/^\d{4}-\d{2}$/.test(normTarget)) return baseSaldoAwal;
+
+  const exactEntry = (saldoAwalEntries || []).find((s) => s.periode === normTarget);
+  if (exactEntry && Number.isFinite(Number(exactEntry.jumlah))) {
+    return Number(exactEntry.jumlah);
+  }
+
+  const getEffectiveIncPeriod = (inc: IncomeTransaction): string => {
+    const bList = Array.isArray(inc.bulan) ? inc.bulan : inc.bulan ? [String(inc.bulan)] : [];
+    for (const b of bList) {
+      const norm = normalizePeriodCode(b);
+      if (/^\d{4}-\d{2}$/.test(norm)) return norm;
+    }
+    if (inc.tanggal) {
+      const normTgl = normalizePeriodCode(inc.tanggal.slice(0, 7));
+      if (/^\d{4}-\d{2}$/.test(normTgl)) return normTgl;
+    }
+    return '';
+  };
+
+  const priorIncomes = (incomes || [])
+    .filter((i) => {
+      if (!i || i.status !== 'Sah') return false;
+      const p = getEffectiveIncPeriod(i);
+      return Boolean(p && p < normTarget);
+    })
+    .reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
+
+  const priorExpenses = (expenses || [])
+    .filter((e) => {
+      if (!e || e.status !== 'Sah') return false;
+      const p = e.tanggal ? normalizePeriodCode(e.tanggal.slice(0, 7)) : '';
+      return Boolean(p && p < normTarget);
+    })
+    .reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
+
+  return baseSaldoAwal + priorIncomes - priorExpenses;
 }
 
 /**

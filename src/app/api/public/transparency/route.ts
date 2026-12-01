@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { normalizePeriodCode, classifyIncomeBucket, isIuranBulananCategory, safeTimestamp } from '@/lib/format';
+import {
+  MONTH_NAMES_ID,
+  normalizePeriodCode,
+  classifyIncomeBucket,
+  isIuranBulananCategory,
+  isIncomeInPeriod,
+  safeTimestamp,
+} from '@/lib/format';
 import {
   fetchIncomesFromSheet,
   fetchExpensesFromSheet,
@@ -10,6 +17,7 @@ import {
   fetchTunggakanNonWargaFromSheet,
   fetchPelunasanHistoryMapFromSheet,
   fetchSaldoAwalFromSheet,
+  computeOpeningBalanceForPeriod,
   fetchResidentsFromSheet,
   fetchProofsFromSheet,
   reconcileVerifiedProofsToIncomes,
@@ -26,9 +34,19 @@ export const maxDuration = 30;
 
 const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
+function getPeriodLabelIndo(code: string): string {
+  if (/^\d{4}-\d{2}$/.test(code)) {
+    const [y, m] = code.split('-');
+    return `${MONTH_NAMES_ID[m] || m} ${y}`;
+  }
+  return code;
+}
+
 export async function GET() {
   try {
     const db = getDb();
+    let latestRolloverPeriod: string | undefined = undefined;
+    let saldoAwalEntries = db.saldoAwalHistory || [];
 
     // Auto-sync live data dari Google Sheets secara real-time
     try {
@@ -40,7 +58,7 @@ export async function GET() {
         fetchExpensesFromSheet().catch(() => ({ success: false, expenses: [] })),
         fetchIncomesFromSheet().catch(() => ({ success: false, incomes: [], voidedIds: [] as string[] })),
         fetchProofsFromSheet().catch(() => ({ success: false, proofs: [] as any[] })),
-        fetchSaldoAwalFromSheet().catch(() => ({ success: false, saldoAwal: db.settings.saldoAwal })),
+        fetchSaldoAwalFromSheet().catch(() => ({ success: false, saldoAwal: db.settings.saldoAwal, entries: [] as any[] })),
         fetchResidentsFromSheet().catch(() => ({ success: false, residents: [] })),
       ]);
 
@@ -144,8 +162,15 @@ export async function GET() {
         await reconcileVerifiedProofsToIncomes(db, (incRes as any).voidedIds || []).catch(() => 0);
       }
 
-      if (saldoRes.success && saldoRes.saldoAwal) {
-        db.settings.saldoAwal = saldoRes.saldoAwal;
+      if (saldoRes.success) {
+        if (saldoRes.saldoAwal) db.settings.saldoAwal = saldoRes.saldoAwal;
+        if (Array.isArray((saldoRes as any).entries) && (saldoRes as any).entries.length > 0) {
+          saldoAwalEntries = (saldoRes as any).entries;
+          db.saldoAwalHistory = saldoAwalEntries;
+        }
+        if ((saldoRes as any).latestRolloverPeriod) {
+          latestRolloverPeriod = (saldoRes as any).latestRolloverPeriod;
+        }
       }
     } catch (e) {
       console.warn('Transparency sheet sync error:', e);
@@ -160,6 +185,61 @@ export async function GET() {
     const totalIncomes = validIncomes.reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
     const totalExpenses = validExpenses.reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
     const saldoAkhir = (Number(db.settings?.saldoAwal) || 0) + totalIncomes - totalExpenses;
+
+    // Periode aktif mengikuti bulan mutasi saldo terbaru di Google Sheet SaldoAwal (mis. Desember 2026)
+    const activePeriodCode =
+      latestRolloverPeriod || db.settings.periodeAktif || new Date().toISOString().slice(0, 7);
+    const activePeriodYear = Number(activePeriodCode.slice(0, 4)) || 2026;
+    const activePeriodLabel = getPeriodLabelIndo(activePeriodCode);
+    const activePeriodSaldoAwal = computeOpeningBalanceForPeriod(
+      activePeriodCode,
+      Number(db.settings?.saldoAwal) || 0,
+      saldoAwalEntries,
+      validIncomes,
+      validExpenses
+    );
+
+    const periodIncomes = validIncomes.filter((i) => isIncomeInPeriod(i, activePeriodCode, activePeriodYear));
+    const periodExpenses = validExpenses.filter((e) => Boolean(e.tanggal && e.tanggal.startsWith(activePeriodCode)));
+    const periodTotalIncomes = periodIncomes.reduce((sum, i) => sum + (Number(i.nominal) || 0), 0);
+    const periodTotalExpenses = periodExpenses.reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
+    const periodSaldoAkhir = activePeriodSaldoAwal + periodTotalIncomes - periodTotalExpenses;
+
+    const periodIuranByPeriodMap: Record<string, number> = {};
+    let periodTunggakanTotal = 0;
+    let periodKasbonKembaliTotal = 0;
+    let periodDonasiLainnyaTotal = 0;
+    const periodNonIuranKategoriMap: Record<string, number> = {};
+
+    for (const inc of periodIncomes) {
+      const nom = Number(inc.nominal) || 0;
+      const bucket = classifyIncomeBucket(inc.kategori);
+      if (bucket === 'iuran') {
+        const rawPeriod = (Array.isArray(inc.bulan) && inc.bulan[0]) || inc.tanggal?.slice(0, 7) || activePeriodCode;
+        const normPeriod = normalizePeriodCode(rawPeriod) || rawPeriod;
+        periodIuranByPeriodMap[normPeriod] = (periodIuranByPeriodMap[normPeriod] || 0) + nom;
+      } else if (bucket === 'tunggakan') {
+        periodTunggakanTotal += nom;
+      } else if (bucket === 'kasbon') {
+        periodKasbonKembaliTotal += nom;
+      } else {
+        periodDonasiLainnyaTotal += nom;
+        const katName = (inc.kategori || 'Lainnya').trim();
+        periodNonIuranKategoriMap[katName] = (periodNonIuranKategoriMap[katName] || 0) + nom;
+      }
+    }
+
+    const periodIuranByPeriod = Object.entries(periodIuranByPeriodMap)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([period, nominal]) => {
+        let label = period;
+        if (/^\d{4}-\d{2}$/.test(period)) {
+          const [y, m] = period.split('-');
+          const mIdx = parseInt(m, 10) - 1;
+          label = `${MONTH_NAMES_SHORT[mIdx] || m} ${y}`;
+        }
+        return { period, label, nominal };
+      });
 
     // Breakdown expense by category
     const expenseByCategory: Record<string, number> = {};
@@ -334,6 +414,25 @@ export async function GET() {
         totalPemasukan: totalIncomes,
         totalPengeluaran: totalExpenses,
         saldoAkhir,
+      },
+      activePeriod: {
+        code: activePeriodCode,
+        label: activePeriodLabel,
+        year: activePeriodYear,
+        saldoAwal: activePeriodSaldoAwal,
+        totalPemasukan: periodTotalIncomes,
+        totalPengeluaran: periodTotalExpenses,
+        saldoAkhir: periodSaldoAkhir,
+        incomeBreakdown: {
+          byPeriod: periodIuranByPeriod,
+          tunggakan: periodTunggakanTotal,
+          kasbonKembali: periodKasbonKembaliTotal,
+          donasiLainnya: periodDonasiLainnyaTotal,
+          nonIuranKategori: Object.entries(periodNonIuranKategoriMap)
+            .sort(([, a], [, b]) => b - a)
+            .map(([kategori, nominal]) => ({ kategori, nominal })),
+          nonIuran: periodTunggakanTotal + periodKasbonKembaliTotal + periodDonasiLainnyaTotal,
+        },
       },
       dansos: {
         ...dansosSummary,
