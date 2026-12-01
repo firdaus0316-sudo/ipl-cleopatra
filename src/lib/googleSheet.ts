@@ -1045,7 +1045,7 @@ async function postWebhookWithRetry(
   let lastError: any;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 13000);
+    const timeoutId = setTimeout(() => controller.abort(), 18000);
     try {
       const res = await fetch(webhookUrl, {
         method: 'POST',
@@ -1498,6 +1498,46 @@ export function escapeGsheetCell(val: any): string {
   return String(val).replace(/[,|\r\n]/g, ' ').trim();
 }
 
+const SHEET_ID_COLUMN_MAP: Record<string, { gid: string; idCol: number }> = {
+  DataIuran: { gid: SHEET_GIDS.dataiuran, idCol: 8 },
+  DataPengeluaran: { gid: SHEET_GIDS.datapengeluaran, idCol: 4 },
+  BuktiTransfer: { gid: SHEET_GIDS.buktitransfer, idCol: 8 },
+  BuktiStruk: { gid: SHEET_GIDS.buktistruk, idCol: 6 },
+  KasDansos: { gid: SHEET_GIDS.kasdansos, idCol: 0 },
+  SaldoAwalDansos: { gid: SHEET_GIDS.saldoawaldansos, idCol: 3 },
+  AnggaranBudgeting: { gid: SHEET_GIDS.budgeting, idCol: 0 },
+  DataKasbon: { gid: SHEET_GIDS.kasbon, idCol: 6 },
+  TunggakanLama: { gid: SHEET_GIDS.tunggakanlama, idCol: 5 },
+  TunggakanNonWarga: { gid: SHEET_GIDS.tunggakannonwarga, idCol: 7 },
+  SaldoAwal: { gid: SHEET_GIDS.saldoawal, idCol: 3 },
+  RiwayatPelunasan: { gid: SHEET_GIDS.riwayatpelunasan, idCol: 0 },
+  MasterWarga: { gid: SHEET_GIDS.masterwarga, idCol: 9 },
+};
+
+async function filterOutExistingSheetRows(
+  sheetTitle: string,
+  rows: (string | number)[][]
+): Promise<(string | number)[][]> {
+  const meta = SHEET_ID_COLUMN_MAP[sheetTitle];
+  if (!meta || rows.length === 0) return rows;
+  try {
+    const csvText = await fetchCsvByGid(meta.gid, 0);
+    const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+    const existingIds = new Set<string>();
+    for (let i = 1; i < lines.length; i++) {
+      const cols = parseCsvLine(lines[i]);
+      const id = (cols[meta.idCol] || '').trim();
+      if (id) existingIds.add(id);
+    }
+    return rows.filter((row) => {
+      const id = String(row[meta.idCol] ?? '').trim();
+      return !id || !existingIds.has(id);
+    });
+  } catch {
+    return rows;
+  }
+}
+
 async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][]): Promise<{ success: boolean; count: number; error?: string }> {
   try {
     const { getDb } = await import('@/lib/db');
@@ -1508,15 +1548,31 @@ async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][])
       return { success: false, count: 0, error: 'Webhook URL belum dikonfigurasi' };
     }
 
-    const payload = {
-      action: 'append_rows',
-      sheetName: sheetTitle,
-      rows: rows,
-    };
+    // Idempotency guard: jangan pernah append baris yang ID Transaksi-nya sudah tercatat di Google Sheet
+    let pendingRows = await filterOutExistingSheetRows(sheetTitle, rows);
+    if (pendingRows.length === 0) {
+      return { success: true, count: rows.length };
+    }
 
     for (let attempt = 1; attempt <= 3; attempt++) {
+      if (attempt > 1) {
+        // Tunggu sebentar agar write sebelumnya (bila sempat masuk sebelum timeout) ter-flush di Sheet CSV
+        await new Promise((r) => setTimeout(r, 900 * attempt));
+        pendingRows = await filterOutExistingSheetRows(sheetTitle, pendingRows);
+        if (pendingRows.length === 0) {
+          return { success: true, count: rows.length };
+        }
+      }
+
+      const payload = {
+        action: 'append_rows',
+        sheetName: sheetTitle,
+        rows: pendingRows,
+      };
+
       try {
-        const res = await postWebhookWithRetry(webhookUrl, payload, 'text/plain;charset=utf-8', 2);
+        // Gunakan maxAttempts=1 di sini agar tidak terjadi nested retry buta yang menyebabkan duplikasi baris
+        const res = await postWebhookWithRetry(webhookUrl, payload, 'text/plain;charset=utf-8', 1);
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
           if (data.success) {
@@ -1530,10 +1586,15 @@ async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][])
         }
       } catch (err: any) {
         if (attempt === 3) {
+          // Pemeriksaan terakhir: pastikan apakah data sebenarnya sudah masuk walau koneksi timeout
+          await new Promise((r) => setTimeout(r, 900));
+          const stillMissing = await filterOutExistingSheetRows(sheetTitle, pendingRows);
+          if (stillMissing.length === 0) {
+            return { success: true, count: rows.length };
+          }
           return { success: false, count: 0, error: err.message };
         }
       }
-      await new Promise((r) => setTimeout(r, 400 * attempt));
     }
     return { success: false, count: 0, error: 'Gagal mengirim data ke Google Sheets' };
   } catch (err: any) {
