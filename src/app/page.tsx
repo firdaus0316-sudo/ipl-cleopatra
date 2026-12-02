@@ -206,13 +206,17 @@ export default function PublicPage() {
   const [transparencyData, setTransparencyData] = useState<any>(null);
   const [isLoadingTrans, setIsLoadingTrans] = useState(false);
 
-  // Billing Matrix State (Sama seperti Admin)
-  const [matrixYear, setMatrixYear] = useState<number>(2026);
+  // Billing Matrix State (Sama seperti Admin, otomatis mengikuti bulan mutasi saldo berjalan)
+  const [matrixYear, setMatrixYear] = useState<number>(() => new Date().getFullYear());
   const [matrixData, setMatrixData] = useState<any>(null);
   const [isLoadingMatrix, setIsLoadingMatrix] = useState<boolean>(false);
   const [matrixSearch, setMatrixSearch] = useState<string>('');
   const [matrixFilterStatus, setMatrixFilterStatus] = useState<'ALL' | 'LUNAS_INI' | 'BELUM_INI'>('ALL');
-  const [matrixPeriod, setMatrixPeriod] = useState<string>('2026-11');
+  const [matrixPeriod, setMatrixPeriod] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const hasUserPickedMatrixPeriodRef = React.useRef(false);
   const [matrixSelectedBlock, setMatrixSelectedBlock] = useState<string>('ALL');
 
   const fetchMatrixData = async (year: number) => {
@@ -443,7 +447,13 @@ export default function PublicPage() {
     if (transparencyData?.activePeriod?.label && !hasUserPickedMonthRef.current) {
       setSelectedMonths([transparencyData.activePeriod.label]);
     }
-  }, [transparencyData?.activePeriod?.label]);
+    if (transparencyData?.activePeriod?.code && !hasUserPickedMatrixPeriodRef.current) {
+      setMatrixPeriod(transparencyData.activePeriod.code);
+      if (transparencyData.activePeriod.year) {
+        setMatrixYear(transparencyData.activePeriod.year);
+      }
+    }
+  }, [transparencyData?.activePeriod?.label, transparencyData?.activePeriod?.code, transparencyData?.activePeriod?.year]);
 
   const handleKategoriChange = (nextKat: string) => {
     setKategori(nextKat);
@@ -2578,7 +2588,7 @@ export default function PublicPage() {
                   'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
                 ];
                 const isAll = matrixPeriod === 'ALL';
-                let targetM = 'November';
+                let targetM = ALL_MONTH_NAMES[new Date().getMonth()] || 'Desember';
                 if (!isAll && matrixPeriod) {
                   const parts = matrixPeriod.split('-');
                   if (parts.length === 2) {
@@ -2718,7 +2728,10 @@ export default function PublicPage() {
                           <span className="text-[11px] font-bold text-slate-500">Periode:</span>
                           <select
                             value={matrixPeriod}
-                            onChange={(e) => setMatrixPeriod(e.target.value)}
+                            onChange={(e) => {
+                              hasUserPickedMatrixPeriodRef.current = true;
+                              setMatrixPeriod(e.target.value);
+                            }}
                             className="bg-transparent text-xs font-black text-slate-900 focus:outline-none cursor-pointer"
                           >
                             <option value="ALL">Semua Bulan ({matrixYear})</option>
