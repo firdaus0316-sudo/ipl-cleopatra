@@ -400,7 +400,10 @@ export default function AdminPage() {
   const [isManualNonWarga, setIsManualNonWarga] = useState(false);
   const [wargaIncomeSearch, setWargaIncomeSearch] = useState('');
   const [isWargaDropdownOpen, setIsWargaDropdownOpen] = useState(false);
-  const [newIncomeMonths, setNewIncomeMonths] = useState<string[]>(['November 2026']);
+  const [newIncomeMonths, setNewIncomeMonths] = useState<string[]>(() => {
+    const now = new Date();
+    return [`${BULAN_NAMES[now.getMonth()] || 'Desember'} ${now.getFullYear()}`];
+  });
   const [newIncomeNominal, setNewIncomeNominal] = useState('150000');
   const [newIncomeNote, setNewIncomeNote] = useState('');
 
@@ -1102,7 +1105,20 @@ export default function AdminPage() {
     setIsManualNonWarga(false);
     setWargaIncomeSearch('');
     setIsWargaDropdownOpen(false);
-    setNewIncomeMonths(['November 2026']);
+    const defaultActiveMonthLabel = (() => {
+      const pCode =
+        selectedTargetPeriod && selectedTargetPeriod !== 'ALL' && selectedTargetPeriod !== 'AUTO'
+          ? selectedTargetPeriod
+          : dashboardData?.stats?.periodeAktif && dashboardData.stats.periodeAktif !== 'ALL'
+            ? dashboardData.stats.periodeAktif
+            : '';
+      if (pCode && /^\d{4}-\d{2}$/.test(pCode)) {
+        return getPeriodNameIndoHelper(pCode);
+      }
+      const now = new Date();
+      return `${BULAN_NAMES[now.getMonth()] || 'Desember'} ${now.getFullYear()}`;
+    })();
+    setNewIncomeMonths([defaultActiveMonthLabel]);
     setNewIncomeNominal('150000');
     setNewIncomeNote('');
     setShowIncomeModal(true);
@@ -1138,12 +1154,14 @@ export default function AdminPage() {
   };
 
   const handleQuickMonthSelect = (count: number) => {
-    const firstSelected = newIncomeMonths[0] || 'November 2026';
-    const norm = normalizePeriodCode(firstSelected) || '2026-11';
+    const now = new Date();
+    const fallbackLabel = `${BULAN_NAMES[now.getMonth()] || 'Desember'} ${now.getFullYear()}`;
+    const firstSelected = newIncomeMonths[0] || fallbackLabel;
+    const norm = normalizePeriodCode(firstSelected) || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     let [sY, sM] = norm.split('-').map(Number);
     if (!sY || !sM) {
-      sY = 2026;
-      sM = 11;
+      sY = now.getFullYear();
+      sM = now.getMonth() + 1;
     }
 
     const selected: string[] = [];

@@ -88,20 +88,27 @@ interface PublicProof {
   buktiUrl: string;
 }
 
-const BULAN_OPTIONS = [
-  'Januari 2026',
-  'Februari 2026',
-  'Maret 2026',
-  'April 2026',
-  'Mei 2026',
-  'Juni 2026',
-  'Juli 2026',
-  'Agustus 2026',
-  'September 2026',
-  'Oktober 2026',
-  'November 2026',
-  'Desember 2026',
+const BULAN_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
 ];
+
+function getCalendarMonthLabel(): string {
+  const now = new Date();
+  return `${BULAN_NAMES_ID[now.getMonth()] || 'Desember'} ${now.getFullYear()}`;
+}
+
+const BULAN_OPTIONS = BULAN_NAMES_ID.map((m) => `${m} ${new Date().getFullYear()}`);
 
 const EXPENSE_COLORS: Record<string, string> = {
   Kasbon: '#0284c7',
@@ -168,7 +175,8 @@ export default function PublicPage() {
   const [blok, setBlok] = useState('');
   const [hp, setHp] = useState('');
   const [kategori, setKategori] = useState('Iuran Bulanan');
-  const [selectedMonths, setSelectedMonths] = useState<string[]>(['November 2026']);
+  const [selectedMonths, setSelectedMonths] = useState<string[]>(() => [getCalendarMonthLabel()]);
+  const hasUserPickedMonthRef = React.useRef(false);
   const [customNominal, setCustomNominal] = useState<string>('150000');
   const [catatanWarga, setCatatanWarga] = useState('');
   const [buktiImage, setBuktiImage] = useState<string>('');
@@ -429,12 +437,20 @@ export default function PublicPage() {
     kat === 'Dana Hibah / Donasi' ||
     kat === 'Pemasukan Lainnya';
 
+  const activeMonthLabel = transparencyData?.activePeriod?.label || getCalendarMonthLabel();
+
+  useEffect(() => {
+    if (transparencyData?.activePeriod?.label && !hasUserPickedMonthRef.current) {
+      setSelectedMonths([transparencyData.activePeriod.label]);
+    }
+  }, [transparencyData?.activePeriod?.label]);
+
   const handleKategoriChange = (nextKat: string) => {
     setKategori(nextKat);
     if (nextKat === 'Iuran Bulanan') {
       setCustomNominal(String(currentResidentTarif * Math.max(1, selectedMonths.length)));
     } else {
-      setSelectedMonths([selectedMonths[0] || 'November 2026']);
+      setSelectedMonths([selectedMonths[0] || activeMonthLabel]);
       if (nextKat === 'THR (Tunjangan Hari Raya)') {
         setCustomNominal('100000');
       } else if (nextKat === 'Ramadhan' || nextKat === 'Agustusan' || nextKat === 'Selokan') {
@@ -468,24 +484,23 @@ export default function PublicPage() {
   };
 
   const handleQuickMonthSelect = (count: number) => {
-    // Basis awal: bulan pertama yang sedang dipilih, atau 'November 2026'
-    const firstSelected = selectedMonths[0] || 'November 2026';
-    const norm = normalizePeriodCode(firstSelected) || '2026-11';
+    hasUserPickedMonthRef.current = true;
+    // Basis awal: bulan pertama yang sedang dipilih, atau bulan berjalan aktif
+    const now = new Date();
+    const firstSelected = selectedMonths[0] || activeMonthLabel;
+    const norm =
+      normalizePeriodCode(firstSelected) ||
+      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     let [sY, sM] = norm.split('-').map(Number);
     if (!sY || !sM) {
-      sY = 2026;
-      sM = 11;
+      sY = now.getFullYear();
+      sM = now.getMonth() + 1;
     }
-
-    const monthNames = [
-      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-    ];
 
     const selected: string[] = [];
     for (let i = 0; i < count; i++) {
       const d = new Date(sY, sM - 1 + i, 1);
-      const mName = monthNames[d.getMonth()];
+      const mName = BULAN_NAMES_ID[d.getMonth()];
       const yStr = d.getFullYear();
       selected.push(`${mName} ${yStr}`);
     }
@@ -497,6 +512,7 @@ export default function PublicPage() {
   };
 
   const handleToggleMonth = (month: string) => {
+    hasUserPickedMonthRef.current = true;
     let updated: string[];
     if (selectedMonths.includes(month)) {
       if (selectedMonths.length === 1) return;
@@ -654,7 +670,7 @@ export default function PublicPage() {
           blok,
           hp,
           kategori,
-          bulan: kategori === 'Iuran Bulanan' ? selectedMonths : [selectedMonths[0] || 'November 2026'],
+          bulan: kategori === 'Iuran Bulanan' ? selectedMonths : [selectedMonths[0] || activeMonthLabel],
           nominal: Number(customNominal),
           buktiUrl: buktiImage,
           catatanWarga,
@@ -1952,42 +1968,46 @@ export default function PublicPage() {
 
                     {/* Multi-Select Pills (Mendukung Multi-Bulan & Lintas Tahun) */}
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
-                      {Array.from(new Set([...BULAN_OPTIONS, ...selectedMonths])).map((m) => {
-                        const isSelected = selectedMonths.includes(m);
-                        const monthLabel = m.replace(' 2026', '');
-                        const mCode = normalizePeriodCode(m);
-                        const isRegular = (kategori || '').toLowerCase().includes('iuran') && !(kategori || '').toLowerCase().includes('tunggakan');
-                        const isAlreadyPaid = Boolean(blok && isRegular && mCode && currentResidentPaidSet.has(mCode));
-                        const isPendingVerif = Boolean(blok && isRegular && mCode && currentResidentPendingSet.has(mCode));
-                        return (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => handleToggleMonth(m)}
-                            className={`py-2 px-2.5 rounded-xl text-xs font-semibold text-center transition border flex flex-col items-center justify-center gap-0.5 ${
-                              isSelected
-                                ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
-                                : isAlreadyPaid
-                                ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                : isPendingVerif
-                                ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
-                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                            }`}
-                          >
-                            <span>{monthLabel}</span>
-                            {isAlreadyPaid && (
-                              <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-emerald-100' : 'text-emerald-700'}`}>
-                                ✓ Lunas
-                              </span>
-                            )}
-                            {!isAlreadyPaid && isPendingVerif && (
-                              <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-amber-200' : 'text-amber-700'}`}>
-                                ⏳ Proses
-                              </span>
-                            )}
-                          </button>
-                        );
-                      })}
+                      {(() => {
+                        const activePickerYear = transparencyData?.activePeriod?.year || new Date().getFullYear();
+                        const baseYearMonths = BULAN_NAMES_ID.map((mn) => `${mn} ${activePickerYear}`);
+                        return Array.from(new Set([...baseYearMonths, ...selectedMonths])).map((m) => {
+                          const isSelected = selectedMonths.includes(m);
+                          const monthLabel = m.replace(` ${activePickerYear}`, '');
+                          const mCode = normalizePeriodCode(m);
+                          const isRegular = (kategori || '').toLowerCase().includes('iuran') && !(kategori || '').toLowerCase().includes('tunggakan');
+                          const isAlreadyPaid = Boolean(blok && isRegular && mCode && currentResidentPaidSet.has(mCode));
+                          const isPendingVerif = Boolean(blok && isRegular && mCode && currentResidentPendingSet.has(mCode));
+                          return (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => handleToggleMonth(m)}
+                              className={`py-2 px-2.5 rounded-xl text-xs font-semibold text-center transition border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+                                isSelected
+                                  ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
+                                  : isAlreadyPaid
+                                  ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  : isPendingVerif
+                                  ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                              }`}
+                            >
+                              <span>{monthLabel}</span>
+                              {isAlreadyPaid && (
+                                <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-emerald-100' : 'text-emerald-700'}`}>
+                                  ✓ Lunas
+                                </span>
+                              )}
+                              {!isAlreadyPaid && isPendingVerif && (
+                                <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-amber-200' : 'text-amber-700'}`}>
+                                  ⏳ Proses
+                                </span>
+                              )}
+                            </button>
+                          );
+                        });
+                      })()}
                     </div>
 
                     {/* Ringkasan Bulan Terpilih & Kalkulasi Tarif */}
