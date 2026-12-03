@@ -1640,33 +1640,6 @@ export default function PublicPage() {
                       )}
                     </div>
                   </div>
-
-                  {/* Rincian Pengeluaran Bulan Berjalan */}
-                  {(transparencyData?.activePeriod?.expenses || []).length > 0 && (
-                    <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
-                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
-                        Rincian Pengeluaran {transparencyData?.activePeriod?.label} ({transparencyData.activePeriod.expenses.length} transaksi)
-                      </div>
-                      <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
-                        {transparencyData.activePeriod.expenses.map((exp: any) => (
-                          <div
-                            key={exp.id}
-                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-50/90 border border-slate-100 text-[11px]"
-                          >
-                            <div className="min-w-0">
-                              <div className="font-bold text-slate-800 truncate">{exp.keterangan}</div>
-                              <div className="text-[10px] text-slate-500 truncate">
-                                {formatDateIndo(exp.tanggal)} • {exp.kategori}
-                              </div>
-                            </div>
-                            <span className="font-black text-rose-600 shrink-0 whitespace-nowrap">
-                              -{formatRupiah(exp.nominal)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
 
                 <div className="text-[10px] text-slate-400 mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
