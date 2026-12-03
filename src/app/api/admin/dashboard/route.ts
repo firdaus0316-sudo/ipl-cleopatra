@@ -434,40 +434,61 @@ export async function GET(req: NextRequest) {
     // ==========================================
     // 2. DATA GRAFIK ARUS KAS (CASH FLOW CHART)
     // ==========================================
-    // Agregasi transaksi harian untuk visualisasi arus kas sesuai periode & tahun
+    // Agregasi transaksi harian untuk visualisasi arus kas sesuai periode & tahun aktif.
+    // Jika periode berupa bulan spesifik (mis. 2026-12 / Desember 2026), semua titik sumbu-X
+    // dipastikan berada di dalam bulan berjalan (iuran Desember yang dibayar di muka pada November
+    // dirangkum pada tanggal 01 bulan berjalan agar tidak menampilkan tanggal bulan sebelumnya).
     const dailyMap = new Map<string, { masuk: number; keluar: number }>();
+    const isSpecificMonth = !isAll && /^\d{4}-\d{2}$/.test(activePeriodCode);
+    const periodStartDate = isSpecificMonth ? `${activePeriodCode}-01` : `${requestedYear}-01-01`;
+    const periodEndDate = isSpecificMonth
+      ? (() => {
+          const [py, pm] = activePeriodCode.split('-').map(Number);
+          const lastDay = new Date(py, pm, 0).getDate();
+          return `${activePeriodCode}-${String(lastDay).padStart(2, '0')}`;
+        })()
+      : `${requestedYear}-12-31`;
+
+    const clampDateToActivePeriod = (rawDate?: string): string => {
+      const base = rawDate && /^\d{4}-\d{2}-\d{2}/.test(rawDate) ? rawDate.slice(0, 10) : periodStartDate;
+      if (!isSpecificMonth) return base;
+      if (base < periodStartDate) return periodStartDate;
+      if (base > periodEndDate) return periodEndDate;
+      return base;
+    };
 
     // Masukkan transaksi kas masuk periode aktif
     periodIncomes.forEach((inc) => {
-      const dateStr = inc.tanggal ? inc.tanggal.slice(0, 10) : `${requestedYear}-11-01`;
+      const dateStr = clampDateToActivePeriod(inc.tanggal);
       const existing = dailyMap.get(dateStr) || { masuk: 0, keluar: 0 };
-      existing.masuk += inc.nominal;
+      existing.masuk += Number(inc.nominal) || 0;
       dailyMap.set(dateStr, existing);
     });
 
     // Masukkan transaksi kas keluar periode aktif
     periodExpenses.forEach((exp) => {
-      const dateStr = exp.tanggal ? exp.tanggal.slice(0, 10) : `${requestedYear}-11-01`;
+      const dateStr = clampDateToActivePeriod(exp.tanggal);
       const existing = dailyMap.get(dateStr) || { masuk: 0, keluar: 0 };
-      existing.keluar += exp.nominal;
+      existing.keluar += Number(exp.nominal) || 0;
       dailyMap.set(dateStr, existing);
     });
 
     // Urutkan berdasarkan tanggal
     const sortedDates = Array.from(dailyMap.keys()).sort();
-    let rollingBalance = isAll ? db.settings.saldoAwal : 0;
+    // Mulai Saldo Berjalan dari Saldo Awal periode aktif (mis. Desember 2026 = Rp 9.514.000)
+    let rollingBalance = saldoAwalPeriode;
 
     const dailyCashFlow = sortedDates.map((dateStr) => {
       const item = dailyMap.get(dateStr)!;
       rollingBalance += item.masuk - item.keluar;
 
-      // Format label hari & bulan sederhana: misal '03 Nov'
+      // Format label hari & bulan sederhana: misal '01 Des'
       const parts = dateStr.split('-');
       const d = parts[2] || '01';
-      const m = parts[1] || '11';
+      const m = parts[1] || '12';
       const monthNamesShort = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
       const mIdx = parseInt(m, 10) - 1;
-      const label = `${d} ${monthNamesShort[mIdx] || 'Nov'}`;
+      const label = `${d} ${monthNamesShort[mIdx] || 'Des'}`;
 
       return {
         tanggal: dateStr,
@@ -480,11 +501,12 @@ export async function GET(req: NextRequest) {
     });
 
     const cashFlowChart = {
-      saldoAwal: db.settings.saldoAwal,
+      saldoAwal: saldoAwalPeriode,
       totalMasuk: totalPemasukanPeriode,
       totalKeluar: totalPengeluaranPeriode,
       surplusDefisit: totalPemasukanPeriode - totalPengeluaranPeriode,
-      saldoAkhir: saldoKas,
+      saldoAkhir: isAll ? saldoKas : rollingBalance,
+      periodeLabel: periodePemasukanLabel,
       dailyData: dailyCashFlow,
     };
 

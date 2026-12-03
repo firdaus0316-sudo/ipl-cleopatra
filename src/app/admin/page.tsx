@@ -3611,24 +3611,33 @@ export default function AdminPage() {
                       <BarChart3 className="w-5 h-5" />
                     </div>
                     <div>
-                      <h3 className="font-extrabold text-slate-900 text-base flex items-center gap-2">
+                      <h3 className="font-extrabold text-slate-900 text-base flex flex-wrap items-center gap-2">
                         <span>Grafik Arus Kas RT (Cash Flow)</span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200">
-                          Harian & Saldo Berjalan
+                          {dashboardData.cashFlowChart.periodeLabel || dashboardData.stats?.periodePemasukanLabel || 'Periode Aktif'} • Harian &amp; Saldo Berjalan
                         </span>
                       </h3>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Perbandingan Kas Masuk vs Kas Keluar serta tren akumulasi saldo kas riil RT.
+                        Perbandingan Kas Masuk vs Kas Keluar serta tren saldo kas riil RT pada periode{' '}
+                        <strong>{dashboardData.cashFlowChart.periodeLabel || dashboardData.stats?.periodePemasukanLabel}</strong>.
                       </p>
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs">
-                    <span className="text-slate-500">Surplus Kas Bersih:</span>
-                    <span className="font-extrabold text-emerald-700">
-                      +{formatRupiah(dashboardData.cashFlowChart.surplusDefisit)}
-                    </span>
-                  </div>
+                  {(() => {
+                    const netVal = Number(dashboardData.cashFlowChart.surplusDefisit) || 0;
+                    const isPositive = netVal >= 0;
+                    return (
+                      <div className="flex items-center gap-2 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 text-xs shrink-0">
+                        <span className="text-slate-500">
+                          {isPositive ? 'Surplus Kas Periode:' : 'Defisit Kas Periode:'}
+                        </span>
+                        <span className={`font-extrabold ${isPositive ? 'text-emerald-700' : 'text-rose-600'}`}>
+                          {isPositive ? '+' : '-'}{formatRupiah(Math.abs(netVal))}
+                        </span>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Visual SVG Cash Flow Chart */}
@@ -3637,7 +3646,8 @@ export default function AdminPage() {
                   if (daily.length === 0) {
                     return (
                       <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                        Belum ada data arus kas untuk ditampilkan dalam grafik.
+                        Belum ada data arus kas untuk ditampilkan pada periode{' '}
+                        <strong>{dashboardData.cashFlowChart.periodeLabel || dashboardData.stats?.periodePemasukanLabel}</strong>.
                       </div>
                     );
                   }
@@ -3648,9 +3658,9 @@ export default function AdminPage() {
                     5000000
                   );
                   const maxSaldo = Math.max(
-                    ...daily.map((d: any) => d.saldoKumulatif || 0),
-                    dashboardData.cashFlowChart.saldoAwal || 0,
-                    20000000
+                    ...daily.map((d: any) => Math.max(0, d.saldoKumulatif || 0)),
+                    Math.max(0, dashboardData.cashFlowChart.saldoAwal || 0),
+                    5000000
                   );
 
                   const svgWidth = 800;
@@ -3666,36 +3676,41 @@ export default function AdminPage() {
                   const stepX = chartWidth / Math.max(1, count);
                   const barWidth = Math.min(32, stepX * 0.32);
 
-                  // Titik-titik garis saldo kumulatif
+                  // Titik-titik garis saldo kumulatif (terkunci aman di dalam area chart)
                   const points = daily.map((d: any, idx: number) => {
                     const cx = paddingLeft + idx * stepX + stepX / 2;
-                    const cy = paddingTop + chartHeight - ((d.saldoKumulatif || 0) / maxSaldo) * chartHeight;
+                    const clampedSaldo = Math.max(0, Math.min(maxSaldo, d.saldoKumulatif || 0));
+                    const cy = paddingTop + chartHeight - (clampedSaldo / maxSaldo) * chartHeight;
                     return { x: cx, y: cy, data: d };
                   });
 
                   const polylinePoints = points.map((p: any) => `${p.x},${p.y}`).join(' ');
+                  const activeHoveredDay =
+                    hoveredChartDay && daily.some((d: any) => d.tanggal === hoveredChartDay.tanggal)
+                      ? hoveredChartDay
+                      : null;
 
                   return (
                     <div className="space-y-3">
                       {/* Interactive Tooltip Card jika ada item yang dihover */}
-                      {hoveredChartDay ? (
+                      {activeHoveredDay ? (
                         <div className="p-3 rounded-xl bg-slate-900 text-white text-xs flex flex-wrap items-center justify-between gap-3 shadow-md animate-fade-in">
                           <div className="flex items-center gap-2">
                             <CalendarCheck className="w-4 h-4 text-emerald-400" />
-                            <span className="font-bold">{hoveredChartDay.tanggal} ({hoveredChartDay.label})</span>
+                            <span className="font-bold">{activeHoveredDay.tanggal} ({activeHoveredDay.label})</span>
                           </div>
                           <div className="flex items-center gap-4">
                             <div>
                               <span className="text-slate-400 text-[11px]">Kas Masuk: </span>
-                              <span className="font-bold text-emerald-400">+{formatRupiah(hoveredChartDay.masuk)}</span>
+                              <span className="font-bold text-emerald-400">+{formatRupiah(activeHoveredDay.masuk)}</span>
                             </div>
                             <div>
                               <span className="text-slate-400 text-[11px]">Kas Keluar: </span>
-                              <span className="font-bold text-rose-400">-{formatRupiah(hoveredChartDay.keluar)}</span>
+                              <span className="font-bold text-rose-400">-{formatRupiah(activeHoveredDay.keluar)}</span>
                             </div>
                             <div>
                               <span className="text-slate-400 text-[11px]">Saldo Berjalan: </span>
-                              <span className="font-bold text-indigo-300">{formatRupiah(hoveredChartDay.saldoKumulatif)}</span>
+                              <span className="font-bold text-indigo-300">{formatRupiah(activeHoveredDay.saldoKumulatif)}</span>
                             </div>
                           </div>
                         </div>
@@ -3706,7 +3721,7 @@ export default function AdminPage() {
                             Arahkan kursor ke batang grafik atau titik tanggal untuk melihat rincian arus kas harian.
                           </span>
                           <span className="font-semibold text-slate-600">
-                            Periode: {dashboardData.targetRealisasiIuran?.periode || '2026-11'}
+                            Periode: {dashboardData.cashFlowChart.periodeLabel || dashboardData.stats?.periodePemasukanLabel || dashboardData.targetRealisasiIuran?.periode}
                           </span>
                         </div>
                       )}
