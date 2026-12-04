@@ -4,6 +4,7 @@ export interface Resident {
   blok: string;
   hp: string;
   tarif: number;
+  tarifThr?: number;
   status: 'Aktif' | 'Nonaktif' | 'Pindah';
   catatan?: string;
 }

@@ -184,6 +184,7 @@ export async function fetchResidentsFromSheet(): Promise<{ success: boolean; res
     const blokIdx = headers.findIndex((h) => h.includes('blok') || h.includes('rumah') || h.includes('unit'));
     const hpIdx = headers.findIndex((h) => h.includes('hp') || h.includes('wa') || h.includes('telepon') || h.includes('kontak'));
     const tarifIdx = headers.findIndex((h) => h.includes('iuran bulanan') || h.includes('iuran') || h.includes('tarif') || h.includes('nominal'));
+    const thrIdx = headers.findIndex((h) => h.includes('thr') || h.includes('tunjangan hari raya'));
     const idIdx = headers.findIndex((h) => h.includes('warga id') || (h.includes('id') && !h.includes('blok') && !h.includes('no')));
     const statusIdx = headers.findIndex((h) => h.includes('status'));
 
@@ -225,6 +226,8 @@ export async function fetchResidentsFromSheet(): Promise<{ success: boolean; res
 
       const rawTarif = (cols[tarifIdx >= 0 ? tarifIdx : 3] || '').replace(/[^0-9]/g, '');
       const tarif = rawTarif ? parseInt(rawTarif, 10) : 150000;
+      const rawTarifThr = (cols[thrIdx >= 0 ? thrIdx : 5] || '').replace(/[^0-9]/g, '');
+      const tarifThr = rawTarifThr ? parseInt(rawTarifThr, 10) : 150000;
       const wargaId = (idIdx >= 0 && cols[idIdx] && cols[idIdx].length > 3) ? cols[idIdx] : `WRG-${i.toString().padStart(3, '0')}`;
       const statusRaw = (statusIdx >= 0 ? cols[statusIdx] : 'Aktif').trim().toLowerCase();
       const isNonaktif =
@@ -241,6 +244,7 @@ export async function fetchResidentsFromSheet(): Promise<{ success: boolean; res
         blok: blok || '-',
         hp: rawHp,
         tarif: isNaN(tarif) || tarif <= 0 ? 150000 : tarif,
+        tarifThr: isNaN(tarifThr) || tarifThr < 0 ? 150000 : tarifThr,
         status,
         catatan: 'Tersinkron otomatis dari Google Sheets masterwarga',
       });

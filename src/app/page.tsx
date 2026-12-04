@@ -72,6 +72,7 @@ interface PublicResident {
   blok: string;
   hp: string;
   tarif: number;
+  tarifThr?: number;
 }
 
 interface PublicProof {
@@ -409,6 +410,11 @@ export default function PublicPage() {
     return r?.tarif || 150000;
   }, [residents, selectedResidentId]);
 
+  const currentResidentTarifThr = useMemo(() => {
+    const r = residents.find((x) => x.id === selectedResidentId);
+    return r?.tarifThr ?? 150000;
+  }, [residents, selectedResidentId]);
+
   const currentResidentPaidSet = useMemo(() => {
     const clean = (blok || '').toUpperCase().replace(/\s+/g, '');
     return new Set(paidPeriodsByBlok[clean] || []);
@@ -439,7 +445,10 @@ export default function PublicPage() {
     kat === 'Donasi / Dana Hibah' ||
     kat === 'Lainnya' ||
     kat === 'Dana Hibah / Donasi' ||
-    kat === 'Pemasukan Lainnya';
+    kat === 'Pemasukan Lainnya' ||
+    kat === 'Selokan' ||
+    kat === 'Ramadhan' ||
+    kat === 'Agustusan';
 
   const activeMonthLabel = transparencyData?.activePeriod?.label || getCalendarMonthLabel();
 
@@ -462,9 +471,7 @@ export default function PublicPage() {
     } else {
       setSelectedMonths([selectedMonths[0] || activeMonthLabel]);
       if (nextKat === 'THR (Tunjangan Hari Raya)') {
-        setCustomNominal('100000');
-      } else if (nextKat === 'Ramadhan' || nextKat === 'Agustusan' || nextKat === 'Selokan') {
-        setCustomNominal('50000');
+        setCustomNominal(currentResidentTarifThr > 0 ? String(currentResidentTarifThr) : '');
       } else {
         setCustomNominal('');
       }
@@ -485,8 +492,11 @@ export default function PublicPage() {
     setBlok(r.blok);
     setHp(r.hp);
     const tarif = r.tarif || 150000;
+    const tarifThr = r.tarifThr ?? 150000;
     if (kategori === 'Iuran Bulanan') {
       setCustomNominal(String(tarif * Math.max(1, selectedMonths.length)));
+    } else if (kategori === 'THR (Tunjangan Hari Raya)') {
+      setCustomNominal(tarifThr > 0 ? String(tarifThr) : '');
     } else if (isUntargetedKategori(kategori)) {
       setCustomNominal('');
     }
@@ -2032,6 +2042,8 @@ export default function PublicPage() {
                           ? 'Masuk penuh ke Pos Kas Kecil Dansos setelah diverifikasi Bendahara RT (terpisah dari Kas Utama)'
                           : kategori === 'Iuran Bulanan'
                           ? `Otomatis terkalkulasi (${selectedMonths.length} bulan x ${formatRupiah(currentResidentTarif)})`
+                          : kategori === 'THR (Tunjangan Hari Raya)'
+                          ? `Otomatis sesuai tarif THR Master Warga (${formatRupiah(currentResidentTarifThr)}) — dicatat penuh 1 periode saat ini`
                           : isUntargetedKategori(kategori)
                           ? 'Isi nominal transfer / donasi — dicatat penuh 1 periode saat ini (tidak dipecah)'
                           : `Nominal saran ${kategori} — dicatat penuh 1 periode saat ini (dapat diubah sesuai bukti)`}

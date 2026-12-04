@@ -1136,6 +1136,9 @@ export default function AdminPage() {
 
     if (newIncomeCategory === 'Iuran Bulanan') {
       setNewIncomeNominal(String(tarif * Math.max(1, newIncomeMonths.length)));
+    } else if (newIncomeCategory === 'THR (Tunjangan Hari Raya)') {
+      const residentThr = r.tarifThr ?? 150000;
+      setNewIncomeNominal(residentThr > 0 ? String(residentThr) : '');
     }
   };
 
@@ -1180,20 +1183,22 @@ export default function AdminPage() {
 
   const handleCategoryChange = (cat: string) => {
     setNewIncomeCategory(cat);
+    const matchedResident = residents.find((r) => r.id === newIncomeResidentId);
+    const residentThr = matchedResident?.tarifThr ?? 150000;
     if (cat === 'Iuran Bulanan') {
       setNewIncomeNominal(String(newIncomeTarif * Math.max(1, newIncomeMonths.length)));
       setNewIncomeNote('');
     } else if (cat === 'THR (Tunjangan Hari Raya)') {
-      setNewIncomeNominal('100000');
+      setNewIncomeNominal(residentThr > 0 ? String(residentThr) : '');
       setNewIncomeNote('Iuran THR Satpam & Petugas Kebersihan');
     } else if (cat === 'Ramadhan') {
-      setNewIncomeNominal('50000');
+      setNewIncomeNominal('');
       setNewIncomeNote('Iuran Kegiatan Ramadhan / Buka Bersama');
     } else if (cat === 'Agustusan') {
-      setNewIncomeNominal('50000');
+      setNewIncomeNominal('');
       setNewIncomeNote('Iuran Kegiatan 17 Agustusan');
     } else if (cat === 'Selokan') {
-      setNewIncomeNominal('50000');
+      setNewIncomeNominal('');
       setNewIncomeNote('Iuran Kerja Bakti / Pembersihan Selokan');
     } else if (cat === 'Donasi / Dana Hibah') {
       setNewIncomeNominal('');
