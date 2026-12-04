@@ -226,8 +226,10 @@ export async function fetchResidentsFromSheet(): Promise<{ success: boolean; res
 
       const rawTarif = (cols[tarifIdx >= 0 ? tarifIdx : 3] || '').replace(/[^0-9]/g, '');
       const tarif = rawTarif ? parseInt(rawTarif, 10) : 150000;
+      const resolvedTarif = isNaN(tarif) || tarif <= 0 ? 150000 : tarif;
       const rawTarifThr = (cols[thrIdx >= 0 ? thrIdx : 5] || '').replace(/[^0-9]/g, '');
-      const tarifThr = rawTarifThr ? parseInt(rawTarifThr, 10) : 150000;
+      const parsedThr = rawTarifThr ? parseInt(rawTarifThr, 10) : 0;
+      const tarifThr = !isNaN(parsedThr) && parsedThr > 0 ? parsedThr : resolvedTarif;
       const wargaId = (idIdx >= 0 && cols[idIdx] && cols[idIdx].length > 3) ? cols[idIdx] : `WRG-${i.toString().padStart(3, '0')}`;
       const statusRaw = (statusIdx >= 0 ? cols[statusIdx] : 'Aktif').trim().toLowerCase();
       const isNonaktif =
@@ -243,8 +245,8 @@ export async function fetchResidentsFromSheet(): Promise<{ success: boolean; res
         nama,
         blok: blok || '-',
         hp: rawHp,
-        tarif: isNaN(tarif) || tarif <= 0 ? 150000 : tarif,
-        tarifThr: isNaN(tarifThr) || tarifThr < 0 ? 150000 : tarifThr,
+        tarif: resolvedTarif,
+        tarifThr,
         status,
         catatan: 'Tersinkron otomatis dari Google Sheets masterwarga',
       });
@@ -1359,12 +1361,15 @@ export async function updateResidentInSheet(
   oldBlok?: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const resolvedTarif = r.tarif || 150000;
+    const resolvedThr = r.tarifThr && r.tarifThr > 0 ? r.tarifThr : resolvedTarif;
     // 1. Coba update via Warga ID (kolom 10 di sheet MasterWarga)
     let res = await updateRowInSheet('MasterWarga', 10, r.id, {
       1: r.nama,
       2: r.blok,
       3: r.hp || '',
-      4: r.tarif || 150000,
+      4: resolvedTarif,
+      6: resolvedThr,
       11: r.status || 'Aktif',
     });
 
@@ -1374,7 +1379,8 @@ export async function updateResidentInSheet(
         1: r.nama,
         2: r.blok,
         3: r.hp || '',
-        4: r.tarif || 150000,
+        4: resolvedTarif,
+        6: resolvedThr,
         11: r.status || 'Aktif',
       });
     }
@@ -1385,7 +1391,8 @@ export async function updateResidentInSheet(
         1: r.nama,
         2: r.blok,
         3: r.hp || '',
-        4: r.tarif || 150000,
+        4: resolvedTarif,
+        6: resolvedThr,
         11: r.status || 'Aktif',
       });
     }
@@ -1772,16 +1779,18 @@ export async function appendRowsToSheet(
 
 // 10.1 MasterWarga
 export async function appendResidentToSheet(r: Resident) {
+  const resolvedTarif = r.tarif || 150000;
+  const resolvedThr = r.tarifThr && r.tarifThr > 0 ? r.tarifThr : resolvedTarif;
   const row = [
     escapeGsheetCell(r.nama),
     escapeGsheetCell(r.blok),
     escapeGsheetCell(r.hp),
-    r.tarif || 150000,
-    0,
-    0,
-    0,
-    0,
-    0,
+    resolvedTarif,
+    0, // Col E: Iuran Agustusan
+    resolvedThr, // Col F: Iuran THR (sesuai Iuran Bulanan)
+    0, // Col G: Iuran Perbaikan Selokan
+    0, // Col H: Dana Hibah/ Donasi
+    0, // Col I: Pemasukan Lainnya
     escapeGsheetCell(r.id),
     r.status || 'Aktif',
     0, // Col L: Iuran Ramadhan

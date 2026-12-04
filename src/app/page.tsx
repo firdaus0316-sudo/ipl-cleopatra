@@ -412,7 +412,7 @@ export default function PublicPage() {
 
   const currentResidentTarifThr = useMemo(() => {
     const r = residents.find((x) => x.id === selectedResidentId);
-    return r?.tarifThr ?? 150000;
+    return (r?.tarifThr && r.tarifThr > 0 ? r.tarifThr : r?.tarif) || 150000;
   }, [residents, selectedResidentId]);
 
   const currentResidentPaidSet = useMemo(() => {
@@ -492,7 +492,7 @@ export default function PublicPage() {
     setBlok(r.blok);
     setHp(r.hp);
     const tarif = r.tarif || 150000;
-    const tarifThr = r.tarifThr ?? 150000;
+    const tarifThr = (r.tarifThr && r.tarifThr > 0 ? r.tarifThr : tarif);
     if (kategori === 'Iuran Bulanan') {
       setCustomNominal(String(tarif * Math.max(1, selectedMonths.length)));
     } else if (kategori === 'THR (Tunjangan Hari Raya)') {
