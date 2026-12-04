@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
+import { isAdminAuthenticated } from '@/lib/adminAuth';
 import { matchIncomeToResident, matchProofToResident, isIuranBulananCategory } from '@/lib/format';
 import { fetchIncomesFromSheet, fetchResidentsFromSheet, fetchProofsFromSheet, syncAllDbNamesWithMaster } from '@/lib/googleSheet';
 
@@ -51,6 +52,7 @@ function matchesMonth(targetYear: number, monthIndex: number, bStr?: string | nu
 
 export async function GET(req: NextRequest) {
   try {
+    const isAdmin = isAdminAuthenticated(req);
     const { searchParams } = new URL(req.url);
     const year = Number(searchParams.get('year')) || 2026;
 
@@ -171,7 +173,7 @@ export async function GET(req: NextRequest) {
         id: warga.id,
         nama: warga.nama,
         blok: warga.blok,
-        hp: warga.hp,
+        hp: isAdmin ? warga.hp : '',
         tarif: warga.tarif,
         months: monthsStatus,
         totalLunasTahunIni,

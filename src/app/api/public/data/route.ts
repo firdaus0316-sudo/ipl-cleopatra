@@ -111,13 +111,14 @@ export async function GET() {
     });
 
     const activeResidentsList = (db.residents || []).filter((r) => r && r.status === 'Aktif');
+    const safeResidentsList = activeResidentsList.map((r) => ({ ...r, hp: '' }));
     const totalResidentsCount = (db.residents || []).length;
 
     return NextResponse.json(
       {
         success: true,
         settings: safeSettings,
-        residents: activeResidentsList,
+        residents: safeResidentsList,
         residentCounts: {
           total: totalResidentsCount,
           aktif: activeResidentsList.length,

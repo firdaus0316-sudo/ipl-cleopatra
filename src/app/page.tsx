@@ -490,7 +490,7 @@ export default function PublicPage() {
     setSelectedResidentId(r.id);
     setResidentName(r.nama);
     setBlok(r.blok);
-    setHp(r.hp);
+    setHp(r.hp || '');
     const tarif = r.tarif || 150000;
     const tarifThr = (r.tarifThr && r.tarifThr > 0 ? r.tarifThr : tarif);
     if (kategori === 'Iuran Bulanan') {
