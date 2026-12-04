@@ -86,8 +86,9 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const ksbId = `KSB-${Date.now()}`;
-      const expId = `EXP-KSB-${Date.now()}`;
+      const nowTs = Date.now();
+      const ksbId = `KSB-${nowTs}`;
+      const expId = `EXP-KSB-${nowTs}`;
       const desc = keterangan || 'Pinjaman Kasbon Petugas';
 
       const newKasbon: KasbonEntry = {
@@ -122,26 +123,35 @@ export async function POST(req: NextRequest) {
       db.expenses.unshift(newExpense);
       saveDb(db);
 
-      // Otomatis sinkronkan paralel kasbon baru ke sheet DataKasbon & pencairan ke DataPengeluaran (wajib berhasil)
-      const writeRes = await executeSheetWritesWithRetry([
-        { label: 'DataKasbon', critical: true, run: () => appendKasbonToSheet(newKasbon) },
+      // Tulis DataPengeluaran TERLEBIH DAHULU sebelum DataKasbon agar auto-reconcile kasbon tidak pernah balapan
+      const expWriteRes = await executeSheetWritesWithRetry([
         { label: 'DataPengeluaran', critical: true, run: () => appendExpenseToSheet(newExpense, newKasbon.id) },
       ]);
-      if (!writeRes.success) {
+      if (!expWriteRes.success) {
         db.kasbon = (db.kasbon || []).filter((k) => k.id !== newKasbon.id);
         db.expenses = (db.expenses || []).filter((e) => e.id !== newExpense.id);
         saveDb(db);
-        // Bersihkan partial write bila hanya salah satu yang sempat masuk
-        if (!writeRes.failedCritical.includes('DataKasbon')) {
-          await deleteKasbonFromSheet(newKasbon.id).catch(() => {});
-        }
-        if (!writeRes.failedCritical.includes('DataPengeluaran')) {
-          await deleteExpenseFromSheet(newExpense.id).catch(() => {});
-        }
         return NextResponse.json(
           {
             success: false,
-            error: writeRes.error || 'Gagal menyimpan kasbon ke Google Sheet. Data dibatalkan agar kas dan piutang tetap sinkron.',
+            error: expWriteRes.error || 'Gagal menyimpan pengeluaran kasbon ke Google Sheet. Data dibatalkan agar kas dan piutang tetap sinkron.',
+          },
+          { status: 502 }
+        );
+      }
+
+      const ksbWriteRes = await executeSheetWritesWithRetry([
+        { label: 'DataKasbon', critical: true, run: () => appendKasbonToSheet(newKasbon) },
+      ]);
+      if (!ksbWriteRes.success) {
+        db.kasbon = (db.kasbon || []).filter((k) => k.id !== newKasbon.id);
+        db.expenses = (db.expenses || []).filter((e) => e.id !== newExpense.id);
+        saveDb(db);
+        await deleteExpenseFromSheet(newExpense.id).catch(() => {});
+        return NextResponse.json(
+          {
+            success: false,
+            error: ksbWriteRes.error || 'Gagal menyimpan kasbon ke Google Sheet DataKasbon. Pengeluaran dibatalkan agar kas dan piutang tetap sinkron.',
           },
           { status: 502 }
         );

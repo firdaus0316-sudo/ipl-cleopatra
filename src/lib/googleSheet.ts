@@ -600,6 +600,7 @@ export async function fetchExpensesFromSheet(): Promise<{ success: boolean; expe
       const kategori = cols[3] || 'Variabel';
       const transaksiId = cols[4] || `EXP-${i}`;
       const statusTx = (cols[5] || 'Aktif').toLowerCase();
+      const referensiId = (cols[6] || '').trim() || undefined;
       const sheetPenerima = (cols[7] || '').trim();
 
       const nominal = nominalRaw ? parseInt(nominalRaw, 10) : 0;
@@ -631,6 +632,7 @@ export async function fetchExpensesFromSheet(): Promise<{ success: boolean; expe
         nominal,
         penerima,
         keterangan,
+        referensiId,
         buktiUrl: matchedStrukUrl ? getDirectGoogleDriveImageUrl(matchedStrukUrl) : undefined,
         driveUrl: matchedStrukUrl || undefined,
         status: isVoid ? 'Dibatalkan' : 'Sah',
@@ -1632,31 +1634,133 @@ const SHEET_ID_COLUMN_MAP: Record<string, { gid: string; idCol: number }> = {
   MasterWarga: { gid: SHEET_GIDS.masterwarga, idCol: 9 },
 };
 
+const IN_FLIGHT_LOCK_TTL_MS = 60_000;
+const inFlightAppendLock = new Map<string, number>();
+
+function isVoidStatusCell(statusCell?: string): boolean {
+  const s = String(statusCell ?? '').trim().toLowerCase();
+  return (
+    s.includes('batal') ||
+    s.includes('void') ||
+    s.includes('hapus') ||
+    s.includes('tolak') ||
+    s.includes('deleted')
+  );
+}
+
+/**
+ * Menghasilkan kunci unik baris untuk mencegah duplikasi baik di dalam batch,
+ * dengan baris aktif di Google Sheet, maupun selama request paralel sedang berlangsung.
+ * Penting:
+ * - Cek (Blok + Bulan) HANYA untuk kategori Iuran Bulanan (bukan Selokan/Donasi/THR/Tunggakan/Kasbon).
+ * - Abaikan buktiId kosong atau 'Cash' agar pembayaran tunai berulang tidak saling memblokir.
+ */
+function extractRowDedupKeys(
+  sheetTitle: string,
+  cols: (string | number)[]
+): { idKey: string; compositeKeys: string[] } {
+  const meta = SHEET_ID_COLUMN_MAP[sheetTitle];
+  if (!meta) return { idKey: '', compositeKeys: [] };
+
+  const id = String(cols[meta.idCol] ?? '').trim();
+  const idKey = id ? `${sheetTitle}:id:${id}` : '';
+  const compositeKeys: string[] = [];
+
+  if (sheetTitle === 'DataIuran') {
+    const statusRaw = String(cols[5] ?? '');
+    const statusTx = String(cols[10] ?? '');
+    if (!isVoidStatusCell(statusRaw) && !isVoidStatusCell(statusTx)) {
+      const blokNorm = normalizeBlokCode(String(cols[2] ?? ''));
+      const periodeRaw = String(cols[3] ?? '');
+      const kategori = normalizeIncomeCategory(String(cols[6] ?? ''));
+      const buktiId = String(cols[11] ?? '').trim();
+
+      const periods = periodeRaw
+        .split(/[,;\n]+/)
+        .map((p) => normalizePeriodCode(p) || p.trim().toLowerCase())
+        .filter(Boolean);
+
+      if (buktiId && buktiId.toLowerCase() !== 'cash') {
+        if (periods.length > 0) {
+          periods.forEach((m) => compositeKeys.push(`DataIuran:bukti:${buktiId}__${m}`));
+        } else {
+          compositeKeys.push(`DataIuran:bukti:${buktiId}`);
+        }
+      }
+
+      if (isIuranBulananCategory(kategori) && blokNorm && periods.length > 0) {
+        periods.forEach((m) => compositeKeys.push(`DataIuran:iuran:${blokNorm}__${m}`));
+      }
+    }
+  } else if (sheetTitle === 'DataPengeluaran') {
+    const statusTx = String(cols[5] ?? '');
+    if (!isVoidStatusCell(statusTx)) {
+      const kat = String(cols[3] ?? '').trim().toLowerCase();
+      const refId = String(cols[6] ?? '').trim();
+      if (kat.includes('kasbon') && refId.startsWith('KSB-')) {
+        compositeKeys.push(`DataPengeluaran:kasbonRef:${refId}`);
+      }
+    }
+  }
+
+  return { idKey, compositeKeys };
+}
+
+function getAllDedupKeys(sheetTitle: string, cols: (string | number)[]): string[] {
+  const { idKey, compositeKeys } = extractRowDedupKeys(sheetTitle, cols);
+  return idKey ? [idKey, ...compositeKeys] : compositeKeys;
+}
+
+function deduplicateIncomingRows(
+  sheetTitle: string,
+  rows: (string | number)[][]
+): (string | number)[][] {
+  const seenKeys = new Set<string>();
+  const result: (string | number)[][] = [];
+  for (const row of rows) {
+    const keys = getAllDedupKeys(sheetTitle, row);
+    if (keys.some((k) => seenKeys.has(k))) continue;
+    keys.forEach((k) => seenKeys.add(k));
+    result.push(row);
+  }
+  return result;
+}
+
 async function filterOutExistingSheetRows(
   sheetTitle: string,
   rows: (string | number)[][]
 ): Promise<(string | number)[][]> {
+  const uniqueBatch = deduplicateIncomingRows(sheetTitle, rows);
   const meta = SHEET_ID_COLUMN_MAP[sheetTitle];
-  if (!meta || rows.length === 0) return rows;
+  if (!meta || uniqueBatch.length === 0) return uniqueBatch;
   try {
     const csvText = await fetchCsvByGid(meta.gid, 0);
     const lines = csvText.split(/\r?\n/).filter((l) => l.trim().length > 0);
-    const existingIds = new Set<string>();
+    const existingKeys = new Set<string>();
     for (let i = 1; i < lines.length; i++) {
       const cols = parseCsvLine(lines[i]);
-      const id = (cols[meta.idCol] || '').trim();
-      if (id) existingIds.add(id);
+      const keys = getAllDedupKeys(sheetTitle, cols);
+      keys.forEach((k) => existingKeys.add(k));
     }
-    return rows.filter((row) => {
-      const id = String(row[meta.idCol] ?? '').trim();
-      return !id || !existingIds.has(id);
+    return uniqueBatch.filter((row) => {
+      const keys = getAllDedupKeys(sheetTitle, row);
+      return !keys.some((k) => existingKeys.has(k));
     });
   } catch {
-    return rows;
+    return uniqueBatch;
+  }
+}
+
+function releaseInFlightLocks(sheetTitle: string, rows: (string | number)[][]) {
+  for (const row of rows) {
+    for (const k of getAllDedupKeys(sheetTitle, row)) {
+      inFlightAppendLock.delete(k);
+    }
   }
 }
 
 async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][]): Promise<{ success: boolean; count: number; error?: string }> {
+  let lockedRows: (string | number)[][] = [];
   try {
     const { getDb } = await import('@/lib/db');
     const db = getDb();
@@ -1666,8 +1770,26 @@ async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][])
       return { success: false, count: 0, error: 'Webhook URL belum dikonfigurasi' };
     }
 
-    // Idempotency guard: jangan pernah append baris yang ID Transaksi-nya sudah tercatat di Google Sheet
+    // Idempotency guard 1: deduplikasi in-batch + jangan append baris yang sudah ada di Google Sheet
     let pendingRows = await filterOutExistingSheetRows(sheetTitle, rows);
+    if (pendingRows.length === 0) {
+      return { success: true, count: rows.length };
+    }
+
+    // Idempotency guard 2: kunci in-flight 60 detik agar concurrent request tidak menulis baris identik
+    const now = Date.now();
+    inFlightAppendLock.forEach((ts, k) => {
+      if (now - ts >= IN_FLIGHT_LOCK_TTL_MS) inFlightAppendLock.delete(k);
+    });
+    pendingRows = pendingRows.filter((row) => {
+      const keys = getAllDedupKeys(sheetTitle, row);
+      if (keys.some((k) => inFlightAppendLock.has(k))) {
+        return false;
+      }
+      keys.forEach((k) => inFlightAppendLock.set(k, now));
+      return true;
+    });
+    lockedRows = pendingRows;
     if (pendingRows.length === 0) {
       return { success: true, count: rows.length };
     }
@@ -1697,9 +1819,21 @@ async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][])
             return { success: true, count: rows.length };
           }
           if (attempt === 3) {
+            await new Promise((r) => setTimeout(r, 900));
+            const stillMissing = await filterOutExistingSheetRows(sheetTitle, pendingRows);
+            if (stillMissing.length === 0) {
+              return { success: true, count: rows.length };
+            }
+            releaseInFlightLocks(sheetTitle, stillMissing);
             return { success: false, count: 0, error: data.error || 'Webhook returned error' };
           }
         } else if (attempt === 3) {
+          await new Promise((r) => setTimeout(r, 900));
+          const stillMissing = await filterOutExistingSheetRows(sheetTitle, pendingRows);
+          if (stillMissing.length === 0) {
+            return { success: true, count: rows.length };
+          }
+          releaseInFlightLocks(sheetTitle, stillMissing);
           return { success: false, count: 0, error: `Webhook HTTP ${res.status}` };
         }
       } catch (err: any) {
@@ -1710,12 +1844,15 @@ async function appendViaWebhook(sheetTitle: string, rows: (string | number)[][])
           if (stillMissing.length === 0) {
             return { success: true, count: rows.length };
           }
+          releaseInFlightLocks(sheetTitle, stillMissing);
           return { success: false, count: 0, error: err.message };
         }
       }
     }
+    releaseInFlightLocks(sheetTitle, pendingRows);
     return { success: false, count: 0, error: 'Gagal mengirim data ke Google Sheets' };
   } catch (err: any) {
+    releaseInFlightLocks(sheetTitle, lockedRows);
     return { success: false, count: 0, error: err.message };
   }
 }
@@ -1990,11 +2127,15 @@ export async function updateProofInSheet(data: {
       signal: controller.signal,
     });
     clearTimeout(timeoutId);
-    return await res.json();
+    const json = await res.json().catch(() => ({}));
+    return {
+      ...json,
+      success: Boolean(json?.success ?? (res.ok && json?.status !== 'error')),
+    };
   } catch (err: any) {
     clearTimeout(timeoutId);
     console.error('updateProofInSheet error:', err);
-    return { status: 'error', message: err.message };
+    return { success: false, status: 'error', message: err.message };
   }
 }
 
@@ -2137,6 +2278,39 @@ export function syncAllDbNamesWithMaster(db: DatabaseSchema): void {
   });
 }
 
+const RECONCILE_GRACE_MS = 120_000;
+const RECENTLY_RECONCILED_TTL_MS = 300_000;
+const recentlyReconciledProofs = new Map<string, number>();
+
+/**
+ * Mengecek apakah record baru saja dibuat/diverifikasi dalam rentang graceMs (default 120 detik)
+ * berdasarkan epoch ms pada ID (mis. KSB-1796... / INC-1796...) atau timestamp ISO lengkap.
+ */
+export function isRecentRecordId(
+  id?: string,
+  timestamp?: string,
+  graceMs = RECONCILE_GRACE_MS
+): boolean {
+  const now = Date.now();
+  const isWithinGrace = (ms: number) =>
+    Number.isFinite(ms) && ms > 1_600_000_000_000 && now - ms >= -60_000 && now - ms < graceMs;
+
+  if (id) {
+    const m = String(id).match(/(?:^|-)(\d{12,14})(?:-|$)/);
+    if (m && isWithinGrace(Number(m[1]))) return true;
+  }
+
+  if (timestamp) {
+    const tsStr = String(timestamp).trim();
+    if (/[T:\s]\d{1,2}:\d{2}/.test(tsStr)) {
+      const parsed = Date.parse(tsStr);
+      if (isWithinGrace(parsed)) return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * 12. Rekonsiliasi Otomatis Bukti Terverifikasi vs DataIuran
  * Mencegah transaksi pemasukan dari bukti yang sudah berstatus 'Terverifikasi'
@@ -2148,6 +2322,11 @@ export async function reconcileVerifiedProofsToIncomes(
 ): Promise<number> {
   const proofs = db.proofs || [];
   if (proofs.length === 0) return 0;
+
+  const now = Date.now();
+  recentlyReconciledProofs.forEach((ts, k) => {
+    if (now - ts >= RECENTLY_RECONCILED_TTL_MS) recentlyReconciledProofs.delete(k);
+  });
 
   const blockedSet = new Set<string>([
     ...(db.deletedIncomeIds || []),
@@ -2187,6 +2366,18 @@ export async function reconcileVerifiedProofsToIncomes(
       .filter((s) => s.startsWith('INC-'));
     if (txIds.length === 0) continue;
     if (txIds.some((id) => blockedSet.has(id) || existingTxIds.has(id))) continue;
+
+    // Grace period 2 menit + lock cooldown 5 menit: jangan balapan dengan POST /api/admin/proofs atau delay CSV
+    if (
+      isRecentRecordId(txIds[0], proof.verifiedAt, RECONCILE_GRACE_MS) ||
+      isRecentRecordId(proof.id, proof.verifiedAt, RECONCILE_GRACE_MS)
+    ) {
+      continue;
+    }
+    const prevHealTs = recentlyReconciledProofs.get(proof.id);
+    if (prevHealTs && Date.now() - prevHealTs < RECENTLY_RECONCILED_TTL_MS) {
+      continue;
+    }
 
     const proofKategori = normalizeIncomeCategory(proof.kategori);
     const isRegularIuran = isIuranBulananCategory(proofKategori);
@@ -2256,6 +2447,7 @@ export async function reconcileVerifiedProofsToIncomes(
       });
     });
 
+    recentlyReconciledProofs.set(proof.id, Date.now());
     try {
       const res = await appendIncomesToSheet(rowsToAppend);
       if (res.success) {

@@ -271,12 +271,29 @@ export async function POST(req: NextRequest) {
           ? proof.bulan.join(', ')
           : String(proof.bulan || todayDate.slice(0, 7));
 
-        const dansosWriteRes = await executeSheetWritesWithRetry([
+        // Wajib tulis ke KasDansos TERLEBIH DAHULU sebelum menandai BuktiTransfer Terverifikasi (cegah race auto-reconcile)
+        const dansosSheetRes = await executeSheetWritesWithRetry([
           {
             label: 'KasDansos',
             critical: true,
             run: () => appendDansosToSheet(newDansosEntry, nextBalance, proof.id),
           },
+        ]);
+
+        if (!dansosSheetRes.success) {
+          db.dansos = (db.dansos || []).filter((b) => b.id !== dansosId);
+          Object.assign(proof, prevProofSnapshot);
+          saveDb(db);
+          return NextResponse.json(
+            {
+              success: false,
+              error: dansosSheetRes.error || 'Gagal mencatat sumbangan Dansos ke Google Sheet.',
+            },
+            { status: 502 }
+          );
+        }
+
+        const dansosPostRes = await executeSheetWritesWithRetry([
           {
             label: 'BuktiTransfer',
             critical: true,
@@ -322,14 +339,15 @@ export async function POST(req: NextRequest) {
             : []),
         ]);
 
-        if (!dansosWriteRes.success) {
+        if (!dansosPostRes.success) {
           db.dansos = (db.dansos || []).filter((b) => b.id !== dansosId);
           Object.assign(proof, prevProofSnapshot);
           saveDb(db);
+          await deleteDansosFromSheet(dansosId).catch(() => {});
           return NextResponse.json(
             {
               success: false,
-              error: dansosWriteRes.error || 'Gagal mencatat sumbangan Dansos ke Google Sheet.',
+              error: dansosPostRes.error || 'Gagal memperbarui status bukti Dansos di BuktiTransfer.',
             },
             { status: 502 }
           );
@@ -471,7 +489,30 @@ export async function POST(req: NextRequest) {
         jumlahBulan: 1,
       }));
 
-      // 2. Update Proof status & Drive URL di memori terlebih dahulu
+      // 2. Tulis ke Google Sheet secara SEKUENSIAL KETAT:
+      //    (a) DataIuran WAJIB sukses terlebih dahulu, baru kemudian
+      //    (b) RiwayatPelunasan & BuktiTransfer ('Terverifikasi').
+      //    Ini mencegah reconcileVerifiedProofsToIncomes() melihat BuktiTransfer='Terverifikasi' sebelum DataIuran ter-commit.
+      let incRes = await appendIncomesToSheet(rowsToAppend);
+      if (!incRes?.success) {
+        await new Promise((r) => setTimeout(r, 450));
+        incRes = await appendIncomesToSheet(rowsToAppend);
+      }
+
+      if (!incRes?.success) {
+        // Batalkan status lokal agar BuktiTransfer tidak Terverifikasi tanpa baris DataIuran
+        db.incomes = (db.incomes || []).filter((i) => !createdTxIds.includes(i.id));
+        saveDb(db);
+        return NextResponse.json(
+          {
+            success: false,
+            error: incRes?.error || 'Gagal menulis transaksi ke Google Sheet DataIuran. Silakan coba verifikasi ulang.',
+          },
+          { status: 502 }
+        );
+      }
+
+      // 3. Setelah DataIuran terkonfirmasi tersimpan, perbarui status Bukti & memori lokal
       proof.status = 'Terverifikasi';
       proof.adminNote = adminNote || 'Bukti valid dan sesuai';
       proof.verifiedAt = nowIso;
@@ -483,7 +524,6 @@ export async function POST(req: NextRequest) {
         proof.driveUrl = 'https://drive.google.com/drive/folders/1vtrUVcUZ_gnrF638A9B9DzmiTwPzp8CB';
       }
 
-      // 3. Sinkronkan paralel ke Google Sheets (DataIuran, RiwayatPelunasan, & BuktiTransfer) dengan verifikasi hasil + retry otomatis
       const pelunasanPayload = {
         id: `VERIF-${proof.id}`,
         waktu: nowIso,
@@ -513,41 +553,15 @@ export async function POST(req: NextRequest) {
         transactionId: proof.transactionId,
       };
 
-      const [incSettled, pelSettled, proofSettled] = await Promise.allSettled([
-        appendIncomesToSheet(rowsToAppend),
-        appendPelunasanToSheet(pelunasanPayload),
-        updateProofInSheet(proofUpdatePayload),
-      ]);
-
-      let incSaved = incSettled.status === 'fulfilled' && incSettled.value?.success;
-      if (!incSaved) {
-        // Retry sekuensial bila eksekusi paralel ke Apps Script mengalami lock contention/timeout
-        await new Promise((r) => setTimeout(r, 400));
-        const retryInc = await appendIncomesToSheet(rowsToAppend);
-        incSaved = Boolean(retryInc?.success);
-      }
-
-      if (!incSaved) {
-        // Batalkan status lokal agar BuktiTransfer tidak Terverifikasi tanpa baris DataIuran
-        db.incomes = (db.incomes || []).filter((i) => !createdTxIds.includes(i.id));
-        proof.status = 'Menunggu Verifikasi';
-        delete proof.verifiedAt;
-        delete proof.verifiedBy;
-        delete proof.transactionId;
-        saveDb(db);
-        return NextResponse.json(
-          {
-            success: false,
-            error: 'Gagal menulis transaksi ke Google Sheet DataIuran. Silakan coba verifikasi ulang.',
-          },
-          { status: 502 }
-        );
-      }
-
-      if (!(pelSettled.status === 'fulfilled' && pelSettled.value?.success)) {
+      const pelRes = await appendPelunasanToSheet(pelunasanPayload).catch(() => ({ success: false }));
+      if (!pelRes?.success) {
+        await new Promise((r) => setTimeout(r, 350));
         await appendPelunasanToSheet(pelunasanPayload).catch(() => {});
       }
-      if (!(proofSettled.status === 'fulfilled' && proofSettled.value?.success)) {
+
+      const proofUpdateRes = await updateProofInSheet(proofUpdatePayload).catch(() => ({ success: false }));
+      if (!proofUpdateRes?.success) {
+        await new Promise((r) => setTimeout(r, 350));
         await updateProofInSheet(proofUpdatePayload).catch(() => {});
       }
 

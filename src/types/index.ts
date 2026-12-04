@@ -52,6 +52,7 @@ export interface ExpenseTransaction {
   nominal: number;
   penerima: string; // Pihak ketiga / Toko / Petugas
   keterangan: string;
+  referensiId?: string; // Referensi ID silang (mis. KSB-... / DANSOS-...)
   buktiUrl?: string; // Foto nota / struk belanja
   driveUrl?: string; // Tautan file Google Drive di folder 1vtrUVcUZ_gnrF638A9B9DzmiTwPzp8CB
   status: 'Sah' | 'Dibatalkan';

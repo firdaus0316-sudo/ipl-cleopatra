@@ -12,6 +12,7 @@ import {
   fetchKasbonFromSheet,
   updateExpenseInSheet,
   executeSheetWritesWithRetry,
+  isRecentRecordId,
 } from '@/lib/googleSheet';
 
 export const dynamic = 'force-dynamic';
@@ -63,24 +64,28 @@ export async function GET(req: NextRequest) {
         let updated = false;
         for (const ksb of activeKasbonList) {
           if (!ksb.nominal || ksb.nominal <= 0) continue;
+          if (isRecentRecordId(ksb.id, ksb.timestamp, 120_000)) continue;
+          const deterministicExpId = `EXP-KSB-${ksb.id.replace(/^KSB-/, '')}`;
           const exists = expenses.some(
             (e) =>
               e.id === `EXP-${ksb.id}` ||
-              e.id === `EXP-KSB-${ksb.id.replace(/^KSB-/, '')}` ||
+              e.id === deterministicExpId ||
               e.id === ksb.id ||
               e.id.includes(ksb.id) ||
+              e.referensiId === ksb.id ||
               (e.kategori === 'Kasbon' &&
                 e.penerima?.toLowerCase() === ksb.namaPeminjam?.toLowerCase() &&
                 e.nominal === (ksb.nominalAwal || ksb.nominal))
           );
           if (!exists) {
             const missingExpense: ExpenseTransaction = {
-              id: `EXP-KSB-${ksb.id}`,
+              id: deterministicExpId,
               tanggal: ksb.tglBackdate || (ksb.timestamp ? ksb.timestamp.slice(0, 10) : new Date().toISOString().slice(0, 10)),
               kategori: 'Kasbon',
               keterangan: `Kasbon: ${ksb.namaPeminjam} - ${ksb.keterangan || 'Pinjaman Petugas'}`,
               penerima: ksb.namaPeminjam,
               nominal: ksb.nominalAwal || ksb.nominal,
+              referensiId: ksb.id,
               status: 'Sah',
               createdAt: new Date().toISOString(),
             };
