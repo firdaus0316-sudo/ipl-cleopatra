@@ -221,11 +221,11 @@ export async function POST(req: NextRequest) {
         });
 
         const alreadyPaid = parsedMonths.filter((m) => paidMonthsSet.has(m));
-        if (alreadyPaid.length === parsedMonths.length) {
+        if (alreadyPaid.length > 0) {
           return NextResponse.json(
             {
               success: false,
-              error: `Iuran Blok ${resolvedBlok} periode ${alreadyPaid.join(', ')} sudah tercatat LUNAS di sistem kas RT.`,
+              error: `Iuran Blok ${resolvedBlok} periode ${alreadyPaid.join(', ')} sudah tercatat LUNAS di sistem kas RT. Hapus bulan yang sudah lunas sebelum mengirim ulang.`,
             },
             { status: 409 }
           );
@@ -243,20 +243,41 @@ export async function POST(req: NextRequest) {
     let driveUrl: string | undefined = undefined;
 
     // Otomatis simpan ke Google Drive folder BuktiFoto (1vtrUVcUZ_gnrF638A9B9DzmiTwPzp8CB)
-    if (validBuktiUrl.startsWith('data:image') || validBuktiUrl.startsWith('data:application/pdf')) {
+    // Wajib berhasil sebelum menulis ke Google Sheet agar tidak pernah menyimpan string Base64 mentah ke sel Sheet.
+    if (validBuktiUrl.startsWith('data:')) {
       const cleanName = resolvedResidentName.trim().replace(/[^a-zA-Z0-9]/g, '_');
       const cleanBlok = resolvedBlok.trim().replace(/[^a-zA-Z0-9]/g, '_');
-      const filename = `Bukti_${proofId}_${cleanName}_${cleanBlok}.jpg`;
+      const mimePrefix = validBuktiUrl.slice(0, 60).toLowerCase();
+      const fileExt = mimePrefix.includes('application/pdf')
+        ? 'pdf'
+        : mimePrefix.includes('image/png')
+        ? 'png'
+        : mimePrefix.includes('image/webp')
+        ? 'webp'
+        : 'jpg';
+      const filename = `Bukti_${proofId}_${cleanName}_${cleanBlok}.${fileExt}`;
 
       const webhookUrl =
         db.settings.googleDriveWebhookUrl && db.settings.googleDriveWebhookUrl.includes('script.google.com')
           ? db.settings.googleDriveWebhookUrl
           : undefined;
-      const driveRes = await uploadToGoogleDrive(validBuktiUrl, filename, webhookUrl);
-      if (driveRes.success && driveRes.fileUrl) {
-        driveUrl = driveRes.fileUrl;
-        finalBuktiUrl = driveRes.fileUrl;
+      let driveRes = await uploadToGoogleDrive(validBuktiUrl, filename, webhookUrl);
+      if (!driveRes.success || !driveRes.fileUrl) {
+        await new Promise((r) => setTimeout(r, 450));
+        driveRes = await uploadToGoogleDrive(validBuktiUrl, filename, webhookUrl);
       }
+      if (!driveRes.success || !driveRes.fileUrl) {
+        return NextResponse.json(
+          {
+            success: false,
+            error:
+              'Gagal mengunggah bukti ke Google Drive. Mohon periksa koneksi dan klik "Kirim Bukti Pembayaran" sekali lagi.',
+          },
+          { status: 503 }
+        );
+      }
+      driveUrl = driveRes.fileUrl;
+      finalBuktiUrl = driveRes.fileUrl;
     }
 
     const newProof: ProofSubmission = {

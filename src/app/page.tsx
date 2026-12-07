@@ -177,15 +177,19 @@ export default function PublicPage() {
   const [hp, setHp] = useState('');
   const [kategori, setKategori] = useState('Iuran Bulanan');
   const [selectedMonths, setSelectedMonths] = useState<string[]>(() => [getCalendarMonthLabel()]);
+  const [pickerYear, setPickerYear] = useState<number>(() => new Date().getFullYear());
   const hasUserPickedMonthRef = React.useRef(false);
   const [customNominal, setCustomNominal] = useState<string>('150000');
   const [catatanWarga, setCatatanWarga] = useState('');
   const [buktiImage, setBuktiImage] = useState<string>('');
   const [buktiImageSizeKb, setBuktiImageSizeKb] = useState<number>(0);
+  const [buktiFileName, setBuktiFileName] = useState<string>('');
+  const [buktiIsPdf, setBuktiIsPdf] = useState<boolean>(false);
   const [isCompressingImage, setIsCompressingImage] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState<PublicProof | null>(null);
   const [formError, setFormError] = useState('');
+  const submitErrorRef = React.useRef<HTMLDivElement | null>(null);
 
   // Status Search State
   const [searchQuery, setSearchQuery] = useState('');
@@ -451,10 +455,39 @@ export default function PublicPage() {
     kat === 'Agustusan';
 
   const activeMonthLabel = transparencyData?.activePeriod?.label || getCalendarMonthLabel();
+  const activePeriodCode =
+    normalizePeriodCode(transparencyData?.activePeriod?.code || '') ||
+    `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+
+  const findNextUnpaidMonths = (
+    startPeriodCode: string,
+    count: number,
+    paidSet: Set<string>,
+    pendingSet: Set<string>
+  ): string[] => {
+    const start = /^\d{4}-\d{2}$/.test(startPeriodCode) ? startPeriodCode : activePeriodCode;
+    const [sY, sM] = start.split('-').map(Number);
+    const safeY = sY || new Date().getFullYear();
+    const safeM = sM || new Date().getMonth() + 1;
+    const selected: string[] = [];
+    let offset = 0;
+    while (selected.length < count && offset < 36) {
+      const d = new Date(safeY, safeM - 1 + offset, 1);
+      const code = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (!paidSet.has(code) && !pendingSet.has(code)) {
+        selected.push(`${BULAN_NAMES_ID[d.getMonth()]} ${d.getFullYear()}`);
+      }
+      offset += 1;
+    }
+    return selected.length > 0 ? selected : [`${BULAN_NAMES_ID[safeM - 1] || 'Desember'} ${safeY}`];
+  };
 
   useEffect(() => {
     if (transparencyData?.activePeriod?.label && !hasUserPickedMonthRef.current) {
       setSelectedMonths([transparencyData.activePeriod.label]);
+      if (transparencyData.activePeriod.year) {
+        setPickerYear(transparencyData.activePeriod.year);
+      }
     }
     if (transparencyData?.activePeriod?.code && !hasUserPickedMatrixPeriodRef.current) {
       setMatrixPeriod(transparencyData.activePeriod.code);
@@ -466,8 +499,15 @@ export default function PublicPage() {
 
   const handleKategoriChange = (nextKat: string) => {
     setKategori(nextKat);
+    setFormError('');
     if (nextKat === 'Iuran Bulanan') {
-      setCustomNominal(String(currentResidentTarif * Math.max(1, selectedMonths.length)));
+      const nextMonths = blok
+        ? findNextUnpaidMonths(activePeriodCode, Math.max(1, selectedMonths.length), currentResidentPaidSet, currentResidentPendingSet)
+        : selectedMonths;
+      setSelectedMonths(nextMonths);
+      const firstYearMatch = (nextMonths[0] || '').match(/(\d{4})/);
+      if (firstYearMatch) setPickerYear(Number(firstYearMatch[1]));
+      setCustomNominal(String(currentResidentTarif * Math.max(1, nextMonths.length)));
     } else {
       setSelectedMonths([selectedMonths[0] || activeMonthLabel]);
       if (nextKat === 'THR (Tunjangan Hari Raya)') {
@@ -491,10 +531,28 @@ export default function PublicPage() {
     setResidentName(r.nama);
     setBlok(r.blok);
     setHp(r.hp || '');
+    setFormError('');
     const tarif = r.tarif || 150000;
     const tarifThr = (r.tarifThr && r.tarifThr > 0 ? r.tarifThr : tarif);
+
+    const cleanBlok = (r.blok || '').toUpperCase().replace(/\s+/g, '');
+    const resPaidSet = new Set(paidPeriodsByBlok[cleanBlok] || []);
+    const resPendingSet = new Set(pendingPeriodsByBlok[cleanBlok] || []);
+
     if (kategori === 'Iuran Bulanan') {
-      setCustomNominal(String(tarif * Math.max(1, selectedMonths.length)));
+      const hasOverlap = selectedMonths.some((m) => {
+        const c = normalizePeriodCode(m);
+        return Boolean(c && (resPaidSet.has(c) || resPendingSet.has(c)));
+      });
+      let targetMonths = selectedMonths;
+      if (!hasUserPickedMonthRef.current || hasOverlap) {
+        const desiredCount = hasUserPickedMonthRef.current ? Math.max(1, selectedMonths.length) : 1;
+        targetMonths = findNextUnpaidMonths(activePeriodCode, desiredCount, resPaidSet, resPendingSet);
+        setSelectedMonths(targetMonths);
+        const yMatch = (targetMonths[0] || '').match(/(\d{4})/);
+        if (yMatch) setPickerYear(Number(yMatch[1]));
+      }
+      setCustomNominal(String(tarif * Math.max(1, targetMonths.length)));
     } else if (kategori === 'THR (Tunjangan Hari Raya)') {
       setCustomNominal(tarifThr > 0 ? String(tarifThr) : '');
     } else if (isUntargetedKategori(kategori)) {
@@ -505,27 +563,20 @@ export default function PublicPage() {
 
   const handleQuickMonthSelect = (count: number) => {
     hasUserPickedMonthRef.current = true;
-    // Basis awal: bulan pertama yang sedang dipilih, atau bulan berjalan aktif
-    const now = new Date();
-    const firstSelected = selectedMonths[0] || activeMonthLabel;
-    const norm =
-      normalizePeriodCode(firstSelected) ||
-      `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    let [sY, sM] = norm.split('-').map(Number);
-    if (!sY || !sM) {
-      sY = now.getFullYear();
-      sM = now.getMonth() + 1;
-    }
+    setFormError('');
+    const firstCode = normalizePeriodCode(selectedMonths[0] || '');
+    const startBlocked =
+      !firstCode ||
+      (Boolean(blok) && (currentResidentPaidSet.has(firstCode) || currentResidentPendingSet.has(firstCode)));
+    const startCode = startBlocked ? activePeriodCode : firstCode;
 
-    const selected: string[] = [];
-    for (let i = 0; i < count; i++) {
-      const d = new Date(sY, sM - 1 + i, 1);
-      const mName = BULAN_NAMES_ID[d.getMonth()];
-      const yStr = d.getFullYear();
-      selected.push(`${mName} ${yStr}`);
-    }
+    const selected = blok
+      ? findNextUnpaidMonths(startCode, count, currentResidentPaidSet, currentResidentPendingSet)
+      : findNextUnpaidMonths(startCode, count, new Set<string>(), new Set<string>());
 
     setSelectedMonths(selected);
+    const yMatch = (selected[0] || '').match(/(\d{4})/);
+    if (yMatch) setPickerYear(Number(yMatch[1]));
     if (!isUntargetedKategori(kategori)) {
       setCustomNominal(String(currentResidentTarif * selected.length));
     }
@@ -533,6 +584,17 @@ export default function PublicPage() {
 
   const handleToggleMonth = (month: string) => {
     hasUserPickedMonthRef.current = true;
+    setFormError('');
+    const mCode = normalizePeriodCode(month);
+    const katLower = (kategori || '').toLowerCase();
+    const isRegular = katLower.includes('iuran') && !katLower.includes('tunggakan');
+    const isBlocked = Boolean(
+      blok && isRegular && mCode && (currentResidentPaidSet.has(mCode) || currentResidentPendingSet.has(mCode))
+    );
+    if (isBlocked && !selectedMonths.includes(month)) {
+      return;
+    }
+
     let updated: string[];
     if (selectedMonths.includes(month)) {
       if (selectedMonths.length === 1) return;
@@ -623,6 +685,42 @@ export default function PublicPage() {
     e.target.value = '';
     if (!file) return;
 
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+      if (file.size > 4.5 * 1024 * 1024) {
+        setFormError('Ukuran file PDF maksimal 4,5 MB.');
+        return;
+      }
+      setFormError('');
+      setIsCompressingImage(true);
+      try {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          if (!result.startsWith('data:application/pdf')) {
+            setFormError('File PDF tidak dapat dibaca atau rusak.');
+            setIsCompressingImage(false);
+            return;
+          }
+          const sizeKb = Math.max(1, Math.round((result.length * 0.75) / 1024));
+          setBuktiImage(result);
+          setBuktiIsPdf(true);
+          setBuktiFileName(file.name);
+          setBuktiImageSizeKb(sizeKb);
+          setIsCompressingImage(false);
+        };
+        reader.onerror = () => {
+          setFormError('Gagal membaca file PDF. Silakan coba pilih file ulang.');
+          setIsCompressingImage(false);
+        };
+        reader.readAsDataURL(file);
+      } catch {
+        setFormError('Gagal memproses file PDF.');
+        setIsCompressingImage(false);
+      }
+      return;
+    }
+
     if (file.size > 15 * 1024 * 1024) {
       setFormError('Ukuran foto maksimal 15 MB.');
       return;
@@ -634,26 +732,40 @@ export default function PublicPage() {
       const compressedDataUrl = await compressImageFile(file);
       const sizeKb = Math.max(1, Math.round((compressedDataUrl.length * 0.75) / 1024));
       setBuktiImage(compressedDataUrl);
+      setBuktiIsPdf(false);
+      setBuktiFileName(file.name);
       setBuktiImageSizeKb(sizeKb);
     } catch {
-      if (file.size <= 2.5 * 1024 * 1024) {
+      const allowedDirectImage = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(
+        (file.type || '').toLowerCase()
+      );
+      if (allowedDirectImage && file.size <= 4 * 1024 * 1024) {
         const reader = new FileReader();
         reader.onload = () => {
-          const result = reader.result as string;
+          const result = String(reader.result || '');
           const sizeKb = Math.max(1, Math.round((result.length * 0.75) / 1024));
           setBuktiImage(result);
+          setBuktiIsPdf(false);
+          setBuktiFileName(file.name);
           setBuktiImageSizeKb(sizeKb);
         };
         reader.onerror = () => {
-          setFormError('Gagal membaca file foto. Silakan pilih foto JPG/PNG atau screenshot.');
+          setFormError('Gagal membaca file foto. Silakan pilih foto JPG/PNG atau bukti PDF.');
         };
         reader.readAsDataURL(file);
       } else {
-        setFormError('Foto kamera HP terlalu besar atau format tidak didukung. Gunakan screenshot atau foto JPG/PNG.');
+        setFormError('Format foto kamera HP (mis. HEIC) tidak didukung browser. Gunakan screenshot JPG/PNG atau file PDF.');
       }
     } finally {
       setIsCompressingImage(false);
     }
+  };
+
+  const showFormError = (msg: string) => {
+    setFormError(msg);
+    setTimeout(() => {
+      submitErrorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -662,17 +774,22 @@ export default function PublicPage() {
     setFormError('');
 
     if (!residentName || !blok) {
-      setFormError('Silakan pilih atau isi data nama warga dan blok rumah.');
+      showFormError('Silakan pilih data nama warga dan blok rumah terlebih dahulu.');
       return;
     }
 
-    if (!buktiImage) {
-      setFormError('Mohon lampirkan foto bukti transfer.');
+    if (overlappingWarning.paid.length > 0 || overlappingWarning.pending.length > 0) {
+      showFormError('Terdapat bulan terpilih yang sudah Lunas atau sedang Menunggu Verifikasi. Hapus centang bulan tersebut terlebih dahulu.');
       return;
     }
 
     if (!customNominal || Number(customNominal) <= 0) {
-      setFormError('Nominal pembayaran wajib diisi.');
+      showFormError('Nominal pembayaran wajib diisi.');
+      return;
+    }
+
+    if (!buktiImage) {
+      showFormError('Mohon lampirkan foto / PDF bukti transfer terlebih dahulu.');
       return;
     }
 
@@ -700,7 +817,7 @@ export default function PublicPage() {
       clearTimeout(timeoutId);
 
       if (res.status === 413) {
-        setFormError('Ukuran foto bukti terlalu besar untuk dikirim. Silakan pilih ulang foto atau gunakan screenshot.');
+        showFormError('Ukuran file bukti terlalu besar untuk dikirim. Silakan pilih ulang foto atau gunakan screenshot/PDF maksimal 4,5 MB.');
         return;
       }
 
@@ -716,17 +833,19 @@ export default function PublicPage() {
         setSubmitSuccess(data.data);
         setBuktiImage('');
         setBuktiImageSizeKb(0);
+        setBuktiFileName('');
+        setBuktiIsPdf(false);
         setCatatanWarga('');
         loadData();
       } else {
-        setFormError(data?.error || `Gagal mengirim bukti (HTTP ${res.status}). Silakan klik Kirim Bukti Pembayaran sekali lagi.`);
+        showFormError(data?.error || `Gagal mengirim bukti (HTTP ${res.status}). Silakan klik Kirim Bukti Pembayaran sekali lagi.`);
       }
     } catch (err: any) {
       clearTimeout(timeoutId);
       if (err?.name === 'AbortError') {
-        setFormError('Waktu koneksi habis saat mengirim bukti. Mohon pastikan sinyal stabil lalu klik Kirim ulang.');
+        showFormError('Waktu koneksi habis saat mengirim bukti. Mohon pastikan sinyal stabil lalu klik Kirim ulang.');
       } else {
-        setFormError('Terjadi gangguan jaringan internet saat mengirim bukti. Silakan coba kembali.');
+        showFormError('Terjadi gangguan jaringan internet saat mengirim bukti. Silakan coba kembali.');
       }
     } finally {
       setIsSubmitting(false);
@@ -1789,17 +1908,44 @@ export default function PublicPage() {
             {/* FORM CARD */}
             <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-7 shadow-sm">
               <div className="border-b border-slate-100 pb-4 mb-5 space-y-3">
-                <div>
+                <div className="space-y-1.5">
                   <h2 className="text-base font-black text-slate-900">
                     {isDansosProofCategory(kategori)
                       ? 'Formulir Konfirmasi Sumbangan Dana Dansos'
                       : 'Formulir Konfirmasi Pembayaran'}
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
+                  <p className="text-xs text-slate-600">
                     {isDansosProofCategory(kategori)
                       ? 'Dana sumbangan Anda akan diverifikasi Bendahara RT dan langsung masuk ke Pos Kas Kecil Dansos (bukan Kas Utama).'
-                      : 'Isi data nama warga dan lampirkan foto bukti transfer untuk diverifikasi oleh bendahara RT.'}
+                      : 'Isi data nama warga dan lampirkan foto / PDF bukti transfer untuk diverifikasi oleh bendahara RT.'}
                   </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/90 text-[11px] text-slate-700">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                      <span className="text-slate-500">Transfer ke:</span>
+                      <strong className="text-slate-900">Bank {settings?.namaBank || 'BCA'}</strong>
+                      <span>•</span>
+                      <span className="font-mono font-black text-slate-900">{settings?.nomorRekening || '6831361830'}</span>
+                      <span>a.n.</span>
+                      <strong className="text-slate-900">{settings?.atasNama || 'Triana Iswahyuni'}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={copyRekening}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition shrink-0 cursor-pointer"
+                    >
+                      {copied ? (
+                        <>
+                          <Check className="w-3 h-3 text-emerald-400" />
+                          <span>Tersalin</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Salin</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Tombol Pemilihan Tujuan Dana: Iuran/Kas Utama vs Sumbangan Dana Dansos */}
@@ -1878,15 +2024,27 @@ export default function PublicPage() {
                   <div className="pt-2">
                     <button
                       type="button"
-                      onClick={() => setSubmitSuccess(null)}
-                      className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition flex items-center justify-center gap-2"
+                      onClick={() => {
+                        setSubmitSuccess(null);
+                        setBuktiFileName('');
+                        setBuktiIsPdf(false);
+                        setFormError('');
+                        if (kategori === 'Iuran Bulanan' && blok) {
+                          const next = findNextUnpaidMonths(activePeriodCode, 1, currentResidentPaidSet, currentResidentPendingSet);
+                          setSelectedMonths(next);
+                          const yM = (next[0] || '').match(/(\d{4})/);
+                          if (yM) setPickerYear(Number(yM[1]));
+                          setCustomNominal(String(currentResidentTarif * Math.max(1, next.length)));
+                        }
+                      }}
+                      className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition flex items-center justify-center gap-2 cursor-pointer"
                     >
                       Kirim Bukti Lain
                     </button>
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleSubmit} className="space-y-4 text-xs">
+                <form onSubmit={handleSubmit} noValidate className="space-y-4 text-xs">
                   {isDansosProofCategory(kategori) && (
                     <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 flex items-start gap-2.5">
                       <HeartHandshake className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
@@ -1894,13 +2052,6 @@ export default function PublicPage() {
                         <strong className="block text-rose-950">Mode Sumbangan Dana Dansos Aktif</strong>
                         Bukti transfer Anda tetap diverifikasi oleh Bendahara RT seperti biasa, namun setelah disetujui, dananya otomatis masuk ke <strong>Saldo Kas Kecil Dansos</strong> (pencatatan terpisah dari Kas Utama RT).
                       </div>
-                    </div>
-                  )}
-
-                  {formError && (
-                    <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2.5">
-                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
-                      <span>{formError}</span>
                     </div>
                   )}
 
@@ -1912,7 +2063,7 @@ export default function PublicPage() {
                     <button
                       type="button"
                       onClick={() => setIsWargaPickerOpen(true)}
-                      className="w-full text-left px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:border-emerald-500 flex items-center justify-between text-xs transition"
+                      className="w-full text-left px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:border-emerald-500 flex items-center justify-between text-xs transition cursor-pointer"
                     >
                       {residentName ? (
                         <div className="flex items-center gap-2.5">
@@ -1922,43 +2073,82 @@ export default function PublicPage() {
                           <span className="font-bold text-slate-900 text-sm">{residentName}</span>
                         </div>
                       ) : (
-                        <span className="text-slate-400">-- Klik untuk memilih warga / blok rumah --</span>
+                        <span className="text-slate-500">-- Klik untuk memilih warga / blok rumah --</span>
                       )}
                       <ChevronDown className="w-4 h-4 text-slate-400" />
                     </button>
+                    {!residentName && (
+                      <p className="text-[11px] text-slate-600 mt-1.5">
+                        Pilih nama/blok Anda terlebih dahulu untuk memuat tarif iuran resmi dan menandai bulan yang sudah lunas.
+                      </p>
+                    )}
                   </div>
 
-                  {/* KATEGORI */}
-                  <div>
-                    <label className="block font-bold text-slate-800 mb-1.5">Pilihan Kategori Iuran / Pemasukan</label>
-                    <select
-                      value={kategori}
-                      onChange={(e) => handleKategoriChange(e.target.value)}
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                    >
-                      {KATEGORI_INCOME_OPTIONS.map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {/* KATEGORI (Disembunyikan saat mode Sumbangan Dana Dansos agar tidak redundan) */}
+                  {!isDansosProofCategory(kategori) && (
+                    <div>
+                      <label className="block font-bold text-slate-800 mb-1.5">Pilihan Kategori Iuran / Pemasukan</label>
+                      <select
+                        value={kategori}
+                        onChange={(e) => handleKategoriChange(e.target.value)}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      >
+                        {KATEGORI_INCOME_OPTIONS.filter((cat) => !isDansosProofCategory(cat)).map((cat) => (
+                          <option key={cat} value={cat}>
+                            {cat}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   {/* POLA PERIODE BULAN YANG DIBAYAR (KHUSUS IURAN BULANAN) */}
                   {kategori === 'Iuran Bulanan' && (
                   <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/80 border border-slate-200 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <label className="font-extrabold text-slate-900 text-xs sm:text-sm">
-                        Periode Bulan yang Dibayar ({selectedMonths.length} Bulan Terpilih)
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] text-slate-500 font-bold mr-0.5">Cepat:</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="font-extrabold text-slate-900 text-xs sm:text-sm">
+                          Periode Bulan yang Dibayar ({selectedMonths.length} Bulan Terpilih)
+                        </label>
+                        {(() => {
+                          const baseYear = transparencyData?.activePeriod?.year || new Date().getFullYear();
+                          return (
+                            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+                              {[baseYear, baseYear + 1].map((yr) => {
+                                const yrCount = selectedMonths.filter((m) => m.endsWith(` ${yr}`)).length;
+                                const isYrActive = pickerYear === yr;
+                                return (
+                                  <button
+                                    key={yr}
+                                    type="button"
+                                    onClick={() => setPickerYear(yr)}
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold transition flex items-center gap-1 cursor-pointer ${
+                                      isYrActive
+                                        ? 'bg-slate-900 text-white shadow-2xs'
+                                        : 'text-slate-600 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    <span>{yr}</span>
+                                    {yrCount > 0 && (
+                                      <span className={`px-1 rounded text-[9px] font-extrabold ${isYrActive ? 'bg-emerald-500 text-white' : 'bg-emerald-100 text-emerald-800'}`}>
+                                        {yrCount}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-[11px] text-slate-600 font-bold mr-0.5">Cepat:</span>
                         {[1, 2, 3, 6, 9, 12].map((cnt) => (
                           <button
                             key={cnt}
                             type="button"
                             onClick={() => handleQuickMonthSelect(cnt)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition border ${
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition border cursor-pointer ${
                               selectedMonths.length === cnt
                                 ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                                 : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -1970,48 +2160,60 @@ export default function PublicPage() {
                       </div>
                     </div>
 
+                    {Boolean(blok) && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-emerald-600 inline-block" /> Dipilih
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-emerald-100 border border-emerald-300 inline-block" /> ✓ Lunas (terkunci)
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-xs bg-amber-100 border border-amber-300 inline-block" /> ⏳ Proses Verifikasi (terkunci)
+                        </span>
+                      </div>
+                    )}
+
                     {/* Multi-Select Pills (Mendukung Multi-Bulan & Lintas Tahun) */}
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 pt-1">
-                      {(() => {
-                        const activePickerYear = transparencyData?.activePeriod?.year || new Date().getFullYear();
-                        const baseYearMonths = BULAN_NAMES_ID.map((mn) => `${mn} ${activePickerYear}`);
-                        return Array.from(new Set([...baseYearMonths, ...selectedMonths])).map((m) => {
-                          const isSelected = selectedMonths.includes(m);
-                          const monthLabel = m.replace(` ${activePickerYear}`, '');
-                          const mCode = normalizePeriodCode(m);
-                          const isRegular = (kategori || '').toLowerCase().includes('iuran') && !(kategori || '').toLowerCase().includes('tunggakan');
-                          const isAlreadyPaid = Boolean(blok && isRegular && mCode && currentResidentPaidSet.has(mCode));
-                          const isPendingVerif = Boolean(blok && isRegular && mCode && currentResidentPendingSet.has(mCode));
-                          return (
-                            <button
-                              key={m}
-                              type="button"
-                              onClick={() => handleToggleMonth(m)}
-                              className={`py-2 px-2.5 rounded-xl text-xs font-semibold text-center transition border flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
-                                isSelected
-                                  ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs'
-                                  : isAlreadyPaid
-                                  ? 'bg-emerald-50/70 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
-                                  : isPendingVerif
-                                  ? 'bg-amber-50 text-amber-900 border-amber-200 hover:bg-amber-100'
-                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
-                              }`}
-                            >
-                              <span>{monthLabel}</span>
-                              {isAlreadyPaid && (
-                                <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-emerald-100' : 'text-emerald-700'}`}>
-                                  ✓ Lunas
-                                </span>
-                              )}
-                              {!isAlreadyPaid && isPendingVerif && (
-                                <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-amber-200' : 'text-amber-700'}`}>
-                                  ⏳ Proses
-                                </span>
-                              )}
-                            </button>
-                          );
-                        });
-                      })()}
+                      {BULAN_NAMES_ID.map((mn) => {
+                        const m = `${mn} ${pickerYear}`;
+                        const isSelected = selectedMonths.includes(m);
+                        const mCode = normalizePeriodCode(m);
+                        const isRegular = (kategori || '').toLowerCase().includes('iuran') && !(kategori || '').toLowerCase().includes('tunggakan');
+                        const isAlreadyPaid = Boolean(blok && isRegular && mCode && currentResidentPaidSet.has(mCode));
+                        const isPendingVerif = Boolean(blok && isRegular && mCode && currentResidentPendingSet.has(mCode));
+                        const isBlockedMonth = isAlreadyPaid || isPendingVerif;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            disabled={isBlockedMonth && !isSelected}
+                            onClick={() => handleToggleMonth(m)}
+                            className={`py-2 px-2.5 rounded-xl text-xs font-semibold text-center transition border flex flex-col items-center justify-center gap-0.5 ${
+                              isSelected
+                                ? 'bg-emerald-600 text-white border-emerald-600 font-bold shadow-xs cursor-pointer'
+                                : isAlreadyPaid
+                                ? 'bg-emerald-50/80 text-emerald-800 border-emerald-200 cursor-not-allowed opacity-80'
+                                : isPendingVerif
+                                ? 'bg-amber-50 text-amber-900 border-amber-200 cursor-not-allowed opacity-80'
+                                : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100 cursor-pointer'
+                            }`}
+                          >
+                            <span>{mn}</span>
+                            {isAlreadyPaid && (
+                              <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-emerald-100' : 'text-emerald-700'}`}>
+                                ✓ Lunas
+                              </span>
+                            )}
+                            {!isAlreadyPaid && isPendingVerif && (
+                              <span className={`text-[9px] font-extrabold uppercase ${isSelected ? 'text-amber-200' : 'text-amber-700'}`}>
+                                ⏳ Proses
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {/* Ringkasan Bulan Terpilih & Kalkulasi Tarif */}
@@ -2026,7 +2228,7 @@ export default function PublicPage() {
                   </div>
                   )}
 
-                  {/* DUA KOLOM BERDAMPINGAN: TOTAL NOMINAL KAS MASUK & CATATAN TAMBAHAN (SESUAI GAMBAR 2) */}
+                  {/* DUA KOLOM BERDAMPINGAN: TOTAL NOMINAL KAS MASUK & CATATAN TAMBAHAN */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
                       <label className="block font-bold text-slate-800 mb-1">
@@ -2035,24 +2237,60 @@ export default function PublicPage() {
                           : 'Total Nominal Kas Masuk (Rp)'}{' '}
                         <span className="text-rose-500">*</span>
                       </label>
-                      <input
-                        type="number"
-                        required
-                        min="1"
-                        placeholder={isUntargetedKategori(kategori) ? 'Isi sesuai nominal transfer' : ''}
-                        value={customNominal}
-                        onChange={(e) => setCustomNominal(e.target.value)}
-                        className={`w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-black text-sm focus:outline-none bg-white ${
-                          isDansosProofCategory(kategori)
-                            ? 'text-rose-700 focus:ring-2 focus:ring-rose-500'
-                            : 'text-emerald-700 focus:ring-2 focus:ring-emerald-500'
-                        }`}
-                      />
-                      <span className="text-[10px] text-slate-400 mt-1 block font-medium">
+                      <div className="relative">
+                        <span
+                          className={`absolute left-3.5 top-1/2 -translate-y-1/2 font-black text-sm pointer-events-none ${
+                            isDansosProofCategory(kategori) ? 'text-rose-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          Rp
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoComplete="off"
+                          required
+                          placeholder={isUntargetedKategori(kategori) ? 'Isi sesuai nominal transfer' : '150.000'}
+                          value={customNominal ? Number(customNominal).toLocaleString('id-ID') : ''}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/[^0-9]/g, '').slice(0, 9);
+                            setCustomNominal(digits);
+                          }}
+                          className={`w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-slate-300 font-black text-sm focus:outline-none bg-white ${
+                            isDansosProofCategory(kategori)
+                              ? 'text-rose-700 focus:ring-2 focus:ring-rose-500'
+                              : 'text-emerald-700 focus:ring-2 focus:ring-emerald-500'
+                          }`}
+                        />
+                      </div>
+                      {(() => {
+                        const expectedNom = currentResidentTarif * Math.max(1, selectedMonths.length);
+                        const enteredNom = Number(customNominal) || 0;
+                        if (kategori === 'Iuran Bulanan' && blok && enteredNom > 0 && enteredNom !== expectedNom) {
+                          return (
+                            <div className="mt-1.5 p-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-[11px] flex flex-wrap items-center justify-between gap-1.5">
+                              <span>
+                                Nominal berbeda dari tarif ({formatRupiah(expectedNom)}).
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setCustomNominal(String(expectedNom))}
+                                className="px-2 py-0.5 rounded bg-amber-200/80 hover:bg-amber-300 text-amber-950 font-bold transition cursor-pointer"
+                              >
+                                Sesuaikan {formatRupiah(expectedNom)}
+                              </button>
+                            </div>
+                          );
+                        }
+                        return null;
+                      })()}
+                      <span className="text-[11px] text-slate-600 mt-1 block font-medium">
                         {isDansosProofCategory(kategori)
                           ? 'Masuk penuh ke Pos Kas Kecil Dansos setelah diverifikasi Bendahara RT (terpisah dari Kas Utama)'
                           : kategori === 'Iuran Bulanan'
-                          ? `Otomatis terkalkulasi (${selectedMonths.length} bulan x ${formatRupiah(currentResidentTarif)})`
+                          ? blok
+                            ? `Otomatis terkalkulasi (${selectedMonths.length} bulan x ${formatRupiah(currentResidentTarif)})`
+                            : `Default tarif standar Rp 150.000/bln — pilih nama warga untuk memuat tarif blok Anda`
                           : kategori === 'THR (Tunjangan Hari Raya)'
                           ? `Otomatis sesuai tarif THR Master Warga (${formatRupiah(currentResidentTarifThr)}) — dicatat penuh 1 periode saat ini`
                           : isUntargetedKategori(kategori)
@@ -2067,6 +2305,7 @@ export default function PublicPage() {
                       </label>
                       <input
                         type="text"
+                        maxLength={300}
                         value={catatanWarga}
                         onChange={(e) => setCatatanWarga(e.target.value)}
                         placeholder="Contoh: Langsung ke Bendahara"
@@ -2075,24 +2314,38 @@ export default function PublicPage() {
                     </div>
                   </div>
 
-                  {/* BUKTI FOTO TRANSFER (M-BANKING / STRUK) */}
+                  {/* BUKTI FOTO / PDF TRANSFER (M-BANKING / STRUK) */}
                   <div>
                     <label className="block font-bold text-slate-800 mb-1.5">
-                      Foto Bukti Transfer (M-Banking / Struk) <span className="text-rose-500">*</span>
+                      Foto / PDF Bukti Transfer (M-Banking / Struk) <span className="text-rose-500">*</span>
                     </label>
 
                     {isCompressingImage ? (
                       <div className="flex flex-col items-center justify-center gap-2 p-6 border border-dashed border-emerald-300 rounded-xl bg-emerald-50/50 text-emerald-700">
                         <Loader2 className="w-6 h-6 animate-spin text-emerald-600" />
-                        <span className="font-bold text-xs">Mengoptimalkan ukuran foto agar cepat diunggah...</span>
+                        <span className="font-bold text-xs">Mengoptimalkan ukuran file bukti agar cepat diunggah...</span>
                       </div>
                     ) : buktiImage ? (
                       <div className="border border-slate-300 rounded-xl p-3 bg-slate-50 flex flex-col items-center">
-                        <img
-                          src={buktiImage}
-                          alt="Bukti Transfer"
-                          className="max-h-60 w-auto object-contain rounded-lg shadow-xs"
-                        />
+                        {buktiIsPdf ? (
+                          <div className="w-full py-4 px-3 rounded-lg bg-white border border-slate-200 flex items-center justify-center gap-3">
+                            <div className="w-10 h-10 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                              <FileText className="w-5 h-5" />
+                            </div>
+                            <div className="text-left min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate max-w-[240px]">
+                                {buktiFileName || 'Bukti_Transfer.pdf'}
+                              </div>
+                              <div className="text-[11px] text-slate-500">Dokumen PDF siap diunggah</div>
+                            </div>
+                          </div>
+                        ) : (
+                          <img
+                            src={buktiImage}
+                            alt="Bukti Transfer"
+                            className="max-h-60 w-auto object-contain rounded-lg shadow-xs"
+                          />
+                        )}
                         <div className="mt-2.5 flex items-center gap-3">
                           {buktiImageSizeKb > 0 && (
                             <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-100 text-emerald-800">
@@ -2105,10 +2358,12 @@ export default function PublicPage() {
                             onClick={() => {
                               setBuktiImage('');
                               setBuktiImageSizeKb(0);
+                              setBuktiFileName('');
+                              setBuktiIsPdf(false);
                             }}
-                            className="text-xs font-bold text-rose-600 hover:underline disabled:opacity-50"
+                            className="text-xs font-bold text-rose-600 hover:underline disabled:opacity-50 cursor-pointer"
                           >
-                            Ganti Foto Bukti
+                            Ganti File Bukti
                           </button>
                         </div>
                       </div>
@@ -2117,15 +2372,15 @@ export default function PublicPage() {
                         <div className="flex items-center gap-2">
                           <Camera className="w-5 h-5 text-slate-500" />
                           <span className="font-bold text-slate-700">
-                            Pilih / Ambil Foto Bukti Transfer
+                            Pilih Foto / PDF Bukti Transfer
                           </span>
                         </div>
-                        <span className="text-[10px] text-slate-500">
-                          Otomatis dikompres di HP agar upload instan & tidak gagal
+                        <span className="text-[11px] text-slate-600">
+                          Mendukung JPG, PNG, atau dokumen PDF m-Banking (otomatis dikompres)
                         </span>
                         <input
                           type="file"
-                          accept="image/*"
+                          accept="image/*,application/pdf"
                           onChange={handleFileChange}
                           className="hidden"
                         />
@@ -2153,11 +2408,42 @@ export default function PublicPage() {
                     </div>
                   )}
 
+                  {/* RINGKASAN KONFIRMASI 1 BARIS */}
+                  {residentName && blok && Number(customNominal) > 0 && (
+                    <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/90 text-[11px] text-slate-700 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-slate-500">Ringkasan: </span>
+                        <strong className="text-slate-900">{residentName} ({blok})</strong>
+                        <span> • {kategori}</span>
+                        {kategori === 'Iuran Bulanan' ? <span> ({selectedMonths.join(', ')})</span> : null}
+                      </div>
+                      <strong className={isDansosProofCategory(kategori) ? 'text-rose-700 font-black text-xs' : 'text-emerald-700 font-black text-xs'}>
+                        {formatRupiah(Number(customNominal))}
+                      </strong>
+                    </div>
+                  )}
+
+                  {/* ERROR VALIDASI TEPAT DI ATAS TOMBOL KIRIM (SELALU TERLIHAT DI HP) */}
+                  {formError && (
+                    <div
+                      ref={submitErrorRef}
+                      className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2.5"
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 text-rose-600" />
+                      <span>{formError}</span>
+                    </div>
+                  )}
+
                   {/* SUBMIT BUTTON */}
                   <button
                     type="submit"
-                    disabled={isSubmitting || isCompressingImage}
-                    className={`w-full py-3.5 px-4 rounded-xl disabled:bg-slate-400 text-white font-black text-xs transition flex items-center justify-center gap-2 shadow-sm cursor-pointer ${
+                    disabled={
+                      isSubmitting ||
+                      isCompressingImage ||
+                      overlappingWarning.paid.length > 0 ||
+                      overlappingWarning.pending.length > 0
+                    }
+                    className={`w-full py-3.5 px-4 rounded-xl disabled:bg-slate-400 disabled:cursor-not-allowed text-white font-black text-xs transition flex items-center justify-center gap-2 shadow-sm cursor-pointer ${
                       isDansosProofCategory(kategori)
                         ? 'bg-rose-600 hover:bg-rose-700'
                         : 'bg-emerald-600 hover:bg-emerald-700'
