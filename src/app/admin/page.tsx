@@ -2637,9 +2637,9 @@ export default function AdminPage() {
               <Clock className={`w-4 h-4 ${activeTab === 'tunggakan' ? 'text-amber-400' : ''}`} />
               <span>Tunggakan Lama</span>
             </div>
-            {tunggakanLama.filter((t) => t.status === 'Belum Lunas').length > 0 && (
+            {(tunggakanLama || []).filter((t) => t && t.status !== 'Lunas').length > 0 && (
               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                {tunggakanLama.filter((t) => t.status === 'Belum Lunas').length}
+                {(tunggakanLama || []).filter((t) => t && t.status !== 'Lunas').length}
               </span>
             )}
           </button>
@@ -2656,9 +2656,9 @@ export default function AdminPage() {
               <Wallet className={`w-4 h-4 ${activeTab === 'kasbon' ? 'text-cyan-400' : ''}`} />
               <span>Data Kasbon</span>
             </div>
-            {kasbon.filter((k) => k.status === 'Belum Lunas').length > 0 && (
+            {(kasbon || []).filter((k) => k && k.status !== 'Lunas').length > 0 && (
               <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                {kasbon.filter((k) => k.status === 'Belum Lunas').length}
+                {(kasbon || []).filter((k) => k && k.status !== 'Lunas').length}
               </span>
             )}
           </button>
@@ -2819,14 +2819,16 @@ export default function AdminPage() {
               <span className="sm:hidden">{isSyncingSheet ? 'Sinkron...' : 'Sheets'}</span>
             </button>
 
+            <span className="hidden sm:block h-5 w-px bg-slate-200 mx-0.5" />
+
             {/* Tombol Pindah Bulan */}
             <button
               type="button"
               onClick={handleOpenRolloverModal}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition shadow-xs shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition shadow-2xs shrink-0 cursor-pointer"
               title="Tutup Buku Bulan Berjalan & Bawa Saldo Akhir Menjadi Saldo Awal Bulan Berikutnya"
             >
-              <BookOpen className="w-3.5 h-3.5 shrink-0 text-slate-300" />
+              <BookOpen className="w-3.5 h-3.5 shrink-0 text-slate-600" />
               <span>Pindah Bulan</span>
             </button>
 
@@ -2879,24 +2881,45 @@ export default function AdminPage() {
 
             {/* Metric Tiles - Professional Corporate Financial Style */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/90 flex flex-col justify-between">
+              <div className="bg-gradient-to-br from-emerald-50/70 via-white to-white rounded-2xl p-5 shadow-xs border border-emerald-200/90 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-600">Saldo Kas RT Saat Ini</span>
-                    <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
+                    <span className="text-xs font-bold text-emerald-900">Saldo Kas RT Saat Ini</span>
+                    <div className="w-8 h-8 rounded-xl bg-emerald-100/80 text-emerald-700 flex items-center justify-center font-bold">
                       <Wallet className="w-4 h-4" />
                     </div>
                   </div>
                   <div className="text-2xl font-black text-slate-900 tracking-tight">
-                    {formatRupiah(dashboardData.stats.saldoKas)}
+                    {formatRupiah(dashboardData.stats?.saldoKas ?? 0)}
                   </div>
+                  {!dashboardData.stats?.isPeriodAll && (dashboardData.stats?.totalPrepaidFuture || 0) > 0 ? (
+                    <div
+                      className="mt-1.5 inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800"
+                      title="Pembayaran iuran untuk bulan berikutnya yang uangnya sudah masuk ke kas RT"
+                    >
+                      <span>
+                        Termasuk iuran muka (
+                        {Array.isArray(dashboardData.stats?.prepaidFutureLabels) && dashboardData.stats.prepaidFutureLabels.length > 0
+                          ? dashboardData.stats.prepaidFutureLabels.join(', ')
+                          : (dashboardData.stats?.prepaidFuturePeriods || []).join(', ')}
+                        ): +{formatRupiah(dashboardData.stats?.totalPrepaidFuture ?? 0)}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-600 mt-1.5">
+                      Mutasi periode:{' '}
+                      <span className="font-semibold text-emerald-700">+{formatRupiah(dashboardData.stats?.totalPemasukan ?? 0)}</span>
+                      {' / '}
+                      <span className="font-semibold text-rose-700">-{formatRupiah(dashboardData.stats?.totalPengeluaran ?? 0)}</span>
+                    </div>
+                  )}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                <div className="text-xs text-slate-600 mt-2.5 pt-2 border-t border-emerald-100/80 flex items-center justify-between gap-2">
                   <span>
-                    Saldo Awal{dashboardData.stats.isPeriodAll ? '' : ` (${dashboardData.stats.periodePemasukanLabel})`}:
+                    Saldo Awal{dashboardData.stats?.isPeriodAll ? '' : ` (${dashboardData.stats?.periodePemasukanLabel || ''})`}:
                   </span>
-                  <span className="font-semibold text-slate-700">
-                    {formatRupiah(dashboardData.stats.saldoAwalPeriode ?? dashboardData.stats.saldoAwal)}
+                  <span className="font-bold text-slate-800">
+                    {formatRupiah(dashboardData.stats?.saldoAwalPeriode ?? dashboardData.stats?.saldoAwal ?? 0)}
                   </span>
                 </div>
               </div>
@@ -2904,45 +2927,48 @@ export default function AdminPage() {
               <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/90 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-600">Total Kas Masuk</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/60 max-w-[130px] truncate" title={dashboardData.stats.periodePemasukanLabel}>
-                      {dashboardData.stats.periodePemasukanLabel || (selectedTargetPeriod === 'ALL' ? `Semua Bulan (${matrixYear})` : 'Periode Terpilih')}
+                    <span className="text-xs font-bold text-slate-700">Total Kas Masuk</span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/60 max-w-[140px] truncate" title={dashboardData.stats?.periodePemasukanLabel}>
+                      {dashboardData.stats?.periodePemasukanLabel || (selectedTargetPeriod === 'ALL' ? `Semua Bulan (${matrixYear})` : 'Periode Terpilih')}
                     </span>
                   </div>
                   <div className="text-2xl font-black text-slate-900 tracking-tight">
-                    {formatRupiah(dashboardData.stats.totalPemasukan)}
+                    {formatRupiah(dashboardData.stats?.totalPemasukan ?? 0)}
                   </div>
-                  {dashboardData.stats.pemasukanNonIuran > 0 ? (
-                    <div className="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {(dashboardData.stats?.pemasukanNonIuran || 0) > 0 ? (
+                    <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="text-emerald-700 font-semibold">
-                        Iuran: {formatRupiah(dashboardData.stats.pemasukanIuranBulanan ?? dashboardData.targetRealisasiIuran?.realisasiNominal ?? 0)}
+                        Iuran: {formatRupiah(dashboardData.stats?.pemasukanIuranBulanan ?? dashboardData.targetRealisasiIuran?.realisasiNominal ?? 0)}
                       </span>
-                      {(dashboardData.stats.pemasukanTunggakan || 0) > 0 && (
+                      {(dashboardData.stats?.pemasukanTunggakan || 0) > 0 && (
                         <span className="text-amber-700 font-semibold">
-                          • Tunggakan: {formatRupiah(dashboardData.stats.pemasukanTunggakan)}
+                          • Tunggakan: {formatRupiah(dashboardData.stats?.pemasukanTunggakan ?? 0)}
                         </span>
                       )}
-                      {(dashboardData.stats.pemasukanNonIuranKategori || 0) > 0 && (
+                      {(dashboardData.stats?.pemasukanNonIuranKategori || 0) > 0 && (
                         <span className="text-purple-700 font-semibold">
-                          • Donasi/Kategori: {formatRupiah(dashboardData.stats.pemasukanNonIuranKategori)}
+                          • Donasi/Kategori: {formatRupiah(dashboardData.stats?.pemasukanNonIuranKategori ?? 0)}
                         </span>
                       )}
-                      {(dashboardData.stats.pemasukanKasbonKembali || 0) > 0 && (
+                      {(dashboardData.stats?.pemasukanKasbonKembali || 0) > 0 && (
                         <span className="text-cyan-700 font-semibold">
-                          • Kembali Kasbon: {formatRupiah(dashboardData.stats.pemasukanKasbonKembali)}
+                          • Kembali Kasbon: {formatRupiah(dashboardData.stats?.pemasukanKasbonKembali ?? 0)}
                         </span>
                       )}
                     </div>
                   ) : (
-                    <div className="text-[11px] text-slate-500 mt-1">
+                    <div className="text-[11px] text-slate-600 mt-1">
                       100% berasal dari Iuran Warga
                     </div>
                   )}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <span>Akumulasi Thn {matrixYear}:</span>
-                  <span className="font-semibold text-slate-700">
-                    {formatRupiah(dashboardData.stats.totalPemasukanTahun ?? dashboardData.stats.totalPemasukan)}
+                <div
+                  className="text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2"
+                  title={(dashboardData.stats?.totalPrepaidFuture || 0) > 0 ? `Mencakup seluruh kas masuk tahun ${matrixYear} termasuk iuran muka periode berikutnya` : undefined}
+                >
+                  <span>{(dashboardData.stats?.totalPrepaidFuture || 0) > 0 ? `Akumulasi Kas Masuk ${matrixYear}:` : `Akumulasi Thn ${matrixYear}:`}</span>
+                  <span className="font-bold text-slate-800">
+                    {formatRupiah(dashboardData.stats?.totalPemasukanTahun ?? dashboardData.stats?.totalPemasukan ?? 0)}
                   </span>
                 </div>
               </div>
@@ -2950,19 +2976,45 @@ export default function AdminPage() {
               <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/90 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-600">Total Kas Keluar</span>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/60 max-w-[130px] truncate" title={dashboardData.stats.periodePemasukanLabel}>
-                      {dashboardData.stats.periodePemasukanLabel || (selectedTargetPeriod === 'ALL' ? `Semua Bulan (${matrixYear})` : 'Periode Terpilih')}
+                    <span className="text-xs font-bold text-slate-700">Total Kas Keluar</span>
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200/60 max-w-[140px] truncate" title={dashboardData.stats?.periodePemasukanLabel}>
+                      {dashboardData.stats?.periodePemasukanLabel || (selectedTargetPeriod === 'ALL' ? `Semua Bulan (${matrixYear})` : 'Periode Terpilih')}
                     </span>
                   </div>
                   <div className="text-2xl font-black text-slate-900 tracking-tight">
-                    {formatRupiah(dashboardData.stats.totalPengeluaran)}
+                    {formatRupiah(dashboardData.stats?.totalPengeluaran ?? 0)}
                   </div>
+                  {Array.isArray(dashboardData.stats?.pengeluaranKategoriBreakdown) && dashboardData.stats.pengeluaranKategoriBreakdown.length > 0 ? (
+                    <div className="text-[11px] text-slate-600 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      {(dashboardData.stats.pengeluaranKategoriBreakdown as { kategori: string; nominal: number; count: number }[]).map((item, idx) => {
+                        const shortName = (item.kategori || 'Lainnya').replace(/^Pemindahan Dana\s+/i, '');
+                        const lower = shortName.toLowerCase();
+                        const colorClass = lower.includes('budgeting')
+                          ? 'text-indigo-700'
+                          : lower.includes('dansos')
+                          ? 'text-pink-700'
+                          : lower.includes('kasbon')
+                          ? 'text-amber-700'
+                          : lower.includes('variabel')
+                          ? 'text-rose-700'
+                          : 'text-slate-700';
+                        return (
+                          <span key={item.kategori} className={`font-semibold ${colorClass}`}>
+                            {idx > 0 ? '• ' : ''}{shortName}: {formatRupiah(item.nominal)}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-600 mt-1">
+                      Belum ada pengeluaran periode ini
+                    </div>
+                  )}
                 </div>
-                <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between">
+                <div className="text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
                   <span>Akumulasi Thn {matrixYear}:</span>
-                  <span className="font-semibold text-slate-700">
-                    {formatRupiah(dashboardData.stats.totalPengeluaranTahun ?? dashboardData.stats.totalPengeluaran)}
+                  <span className="font-bold text-slate-800">
+                    {formatRupiah(dashboardData.stats?.totalPengeluaranTahun ?? dashboardData.stats?.totalPengeluaran ?? 0)}
                   </span>
                 </div>
               </div>
@@ -2970,14 +3022,14 @@ export default function AdminPage() {
               <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200/90 flex flex-col justify-between">
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <span className="text-xs font-bold text-slate-600">Antrean Bukti Warga</span>
+                    <span className="text-xs font-bold text-slate-700">Antrean Bukti Warga</span>
                     <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center font-bold">
                       <CheckSquare className="w-4 h-4" />
                     </div>
                   </div>
                   <div className="text-2xl font-black text-slate-900 tracking-tight flex items-center justify-between">
-                    <span>{dashboardData.stats.pendingProofsCount}</span>
-                    {dashboardData.stats.pendingProofsCount > 0 && (
+                    <span>{dashboardData.stats?.pendingProofsCount ?? 0}</span>
+                    {(dashboardData.stats?.pendingProofsCount ?? 0) > 0 && (
                       <button
                         onClick={() => setActiveTab('verifikasi')}
                         className="text-xs px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold transition cursor-pointer"
@@ -2986,9 +3038,20 @@ export default function AdminPage() {
                       </button>
                     )}
                   </div>
+                  <div className={`text-[11px] mt-1.5 font-semibold flex items-center gap-1 ${(dashboardData.stats?.pendingProofsCount ?? 0) > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                    {(dashboardData.stats?.pendingProofsCount ?? 0) > 0 ? (
+                      <span>Menunggu pemeriksaan bendahara</span>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Semua bukti terverifikasi</span>
+                      </>
+                    )}
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-100">
-                  {dashboardData.stats.pendingProofsCount > 0 ? 'Menunggu verifikasi bendahara' : 'Semua bukti telah terverifikasi'}
+                <div className="text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <span>Total terverifikasi:</span>
+                  <span className="font-bold text-slate-800">{dashboardData.stats?.verifiedProofsCount ?? 0} bukti</span>
                 </div>
               </div>
             </div>
@@ -2996,11 +3059,11 @@ export default function AdminPage() {
             {/* KPI KHUSUS: PEMASUKAN DI LUAR IURAN BULANAN REGULER (TETAP MASUK KAS RT) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {/* KPI Card Baru 1: Kategori Di Luar Iuran Bulanan (Donasi/Dana Hibah, THR, Ramadhan, Agustusan, Selokan, Lainnya) */}
-              <div className="bg-white rounded-2xl p-5 shadow-xs border border-purple-200/80 flex flex-col justify-between">
+              <div className="bg-white rounded-2xl p-4 shadow-xs border border-purple-200/80 flex flex-col justify-between">
                 <div>
-                  <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-start justify-between gap-2 mb-1.5">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
                           Penerimaan Non-Iuran / Kegiatan
                         </span>
@@ -3008,53 +3071,54 @@ export default function AdminPage() {
                           Tetap Masuk Kas RT
                         </span>
                       </div>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                      <span className="text-xs text-slate-600 block mt-0.5">
                         Di luar Iuran Bulanan &amp; Tunggakan (Donasi / Hibah, THR, Ramadhan, Agustusan, Selokan, Lainnya)
                       </span>
                     </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0">
-                      {dashboardData.stats.periodePemasukanLabel || 'Periode Terpilih'}
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0">
+                      {dashboardData.stats?.periodePemasukanLabel || 'Periode Terpilih'}
                     </span>
                   </div>
 
-                  <div className="text-2xl font-black text-purple-700 tracking-tight mt-2">
-                    {formatRupiah(dashboardData.stats.pemasukanNonIuranKategori || 0)}
-                  </div>
-
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap gap-1.5">
-                    {(dashboardData.stats.nonIuranKategoriBreakdown || []).length > 0 ? (
-                      (dashboardData.stats.nonIuranKategoriBreakdown as { kategori: string; nominal: number; count: number }[]).map((item) => (
-                        <span
-                          key={item.kategori}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50/80 border border-purple-200/70 text-[11px] font-bold text-purple-900"
-                        >
-                          <span>{item.kategori}:</span>
-                          <span>{formatRupiah(item.nominal)}</span>
-                          <span className="text-[10px] font-semibold text-purple-600">({item.count}x)</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-100">
+                    <div className="text-2xl font-black text-purple-700 tracking-tight">
+                      {formatRupiah(dashboardData.stats?.pemasukanNonIuranKategori || 0)}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(dashboardData.stats?.nonIuranKategoriBreakdown || []).length > 0 ? (
+                        (dashboardData.stats.nonIuranKategoriBreakdown as { kategori: string; nominal: number; count: number }[]).map((item) => (
+                          <span
+                            key={item.kategori}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-purple-50/80 border border-purple-200/70 text-[11px] font-bold text-purple-900"
+                          >
+                            <span>{item.kategori}:</span>
+                            <span>{formatRupiah(item.nominal)}</span>
+                            <span className="text-[10px] font-semibold text-purple-600">({item.count}x)</span>
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-xs text-slate-500">
+                          Belum ada pemasukan periode ini.
                         </span>
-                      ))
-                    ) : (
-                      <span className="text-[11px] text-slate-400">
-                        Belum ada pemasukan Donasi / THR / Kegiatan pada periode ini.
-                      </span>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="text-[11px] text-slate-500 mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
+                <div className="text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
                   <span>Akumulasi Thn {matrixYear} (Di Luar Iuran &amp; Tunggakan):</span>
                   <span className="font-bold text-slate-800">
-                    {formatRupiah(dashboardData.stats.pemasukanNonIuranKategoriTahun ?? dashboardData.stats.pemasukanNonIuranKategori ?? 0)}
+                    {formatRupiah(dashboardData.stats?.pemasukanNonIuranKategoriTahun ?? dashboardData.stats?.pemasukanNonIuranKategori ?? 0)}
                   </span>
                 </div>
               </div>
 
               {/* KPI Card Baru 2: Penerimaan Pelunasan Tunggakan & Pengembalian Kasbon (Terpisah dari Donasi & Iuran Bulanan) */}
-              <div className="bg-white rounded-2xl p-5 shadow-xs border border-amber-200/80 flex flex-col justify-between">
+              <div className="bg-white rounded-2xl p-4 shadow-xs border border-amber-200/80 flex flex-col justify-between">
                 <div>
-                  <div className="flex items-start justify-between gap-2 mb-2">
+                  <div className="flex items-start justify-between gap-2 mb-1.5">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-xs font-extrabold text-slate-800 uppercase tracking-wide">
                           Penerimaan Bayar Tunggakan &amp; Kasbon
                         </span>
@@ -3062,38 +3126,96 @@ export default function AdminPage() {
                           Tetap Masuk Kas RT
                         </span>
                       </div>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                      <span className="text-xs text-slate-600 block mt-0.5">
                         Pelunasan / cicilan tunggakan lama &amp; pengembalian kasbon yang masuk ke kas periode ini
                       </span>
                     </div>
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0">
-                      {dashboardData.stats.periodePemasukanLabel || 'Periode Terpilih'}
+                    <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 shrink-0">
+                      {dashboardData.stats?.periodePemasukanLabel || 'Periode Terpilih'}
                     </span>
                   </div>
 
-                  <div className="text-2xl font-black text-amber-700 tracking-tight mt-2">
-                    {formatRupiah((dashboardData.stats.pemasukanTunggakan || 0) + (dashboardData.stats.pemasukanKasbonKembali || 0))}
-                  </div>
-
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-wrap gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
-                      <span>Bayar Tunggakan Warga:</span>
-                      <span>{formatRupiah(dashboardData.stats.pemasukanTunggakan || 0)}</span>
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-50 border border-cyan-200 text-[11px] font-bold text-cyan-900">
-                      <span>Pengembalian Kasbon:</span>
-                      <span>{formatRupiah(dashboardData.stats.pemasukanKasbonKembali || 0)}</span>
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-100">
+                    <div className="text-2xl font-black text-amber-700 tracking-tight">
+                      {formatRupiah((dashboardData.stats?.pemasukanTunggakan || 0) + (dashboardData.stats?.pemasukanKasbonKembali || 0))}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-900">
+                        <span>Bayar Tunggakan:</span>
+                        <span>{formatRupiah(dashboardData.stats?.pemasukanTunggakan || 0)}</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-cyan-50 border border-cyan-200 text-[11px] font-bold text-cyan-900">
+                        <span>Kembali Kasbon:</span>
+                        <span>{formatRupiah(dashboardData.stats?.pemasukanKasbonKembali || 0)}</span>
+                      </span>
+                    </div>
                   </div>
                 </div>
 
-                <div className="text-[11px] text-slate-500 mt-3 pt-2 border-t border-slate-100 flex items-center justify-between">
-                  <span>Akumulasi Bayar Tunggakan Thn {matrixYear}:</span>
+                <div className="text-xs text-slate-600 mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-1">
+                  <span>Akumulasi Thn {matrixYear}:</span>
                   <span className="font-bold text-slate-800">
-                    {formatRupiah(dashboardData.stats.pemasukanTunggakanTahun ?? dashboardData.stats.pemasukanTunggakan ?? 0)}
+                    Tunggakan {formatRupiah(dashboardData.stats?.pemasukanTunggakanTahun ?? dashboardData.stats?.pemasukanTunggakan ?? 0)} • Kasbon {formatRupiah(dashboardData.stats?.pemasukanKasbonKembaliTahun ?? dashboardData.stats?.pemasukanKasbonKembali ?? 0)}
                   </span>
                 </div>
               </div>
+            </div>
+
+            {/* STRIP RINGKAS POS DANA TERPISAH (ABOVE-THE-FOLD: DANSOS & BUDGETING) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveTab('dansos')}
+                className="w-full text-left bg-white hover:bg-rose-50/40 rounded-2xl px-4 py-3 border border-rose-200/80 shadow-xs transition flex items-center justify-between gap-3 cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 border border-rose-200/70 flex items-center justify-center shrink-0">
+                    <HeartHandshake className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-extrabold text-slate-800">Kas Kecil Dana Dansos</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200/70">Terpisah</span>
+                    </div>
+                    <div className="text-xs text-slate-600 truncate">
+                      {dashboardData.stats?.countPenyaluranDansos ?? 0}x penyaluran ({formatRupiah(dashboardData.stats?.totalPenyaluranDansos ?? 0)})
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-base sm:text-lg font-black text-rose-700">
+                    {formatRupiah(dashboardData.stats?.saldoDansos ?? 0)}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-rose-400" />
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('budgeting')}
+                className="w-full text-left bg-white hover:bg-indigo-50/40 rounded-2xl px-4 py-3 border border-indigo-200/80 shadow-xs transition flex items-center justify-between gap-3 cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200/70 flex items-center justify-center shrink-0">
+                    <CalendarCheck className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-xs font-extrabold text-slate-800">Anggaran &amp; Budgeting</span>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/70">Terpisah</span>
+                    </div>
+                    <div className="text-xs text-slate-600 truncate">
+                      Alokasi {formatRupiah(dashboardData.stats?.totalPemindahanBudgeting ?? 0)} • Realisasi {formatRupiah(dashboardData.stats?.totalRealisasiBudgeting ?? 0)}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-base sm:text-lg font-black text-indigo-700">
+                    {formatRupiah(dashboardData.stats?.saldoBudgeting ?? 0)}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-indigo-400" />
+                </div>
+              </button>
             </div>
 
             {/* BUKU LEDGER: POS PIUTANG TUNGGAKAN & PINJAMAN KASBON (NON-KAS RIIL) */}
@@ -3107,7 +3229,7 @@ export default function AdminPage() {
                     <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
                       Buku Piutang & Pinjaman Berjalan (Non-Kas Riil)
                     </h3>
-                    <p className="text-[11px] text-slate-500">
+                    <p className="text-xs text-slate-600">
                       Pos terpisah dari kas riil fisik RT. Dana pelunasan/cicilan otomatis masuk ke Kas Masuk saat diterima.
                     </p>
                   </div>
@@ -3125,27 +3247,27 @@ export default function AdminPage() {
                         </div>
                         <div>
                           <span className="text-xs font-bold text-slate-800 block">Piutang Tunggakan Warga</span>
-                          <span className="text-[10px] text-slate-400">Termasuk eks-warga pindah</span>
+                          <span className="text-[11px] text-slate-600">Termasuk eks-warga pindah</span>
                         </div>
                       </div>
-                      <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
-                        {dashboardData.stats.tunggakanLamaCount} Rumah Belum Lunas
+                      <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200/80">
+                        {dashboardData.stats?.tunggakanLamaCount ?? 0} Rumah Belum Lunas
                       </span>
                     </div>
 
                     <div className="mt-4">
-                      <div className="text-[11px] text-slate-500 font-medium">Sisa Piutang Belum Tertagih:</div>
+                      <div className="text-xs text-slate-600 font-medium">Sisa Piutang Belum Tertagih:</div>
                       <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5">
-                        {formatRupiah(dashboardData.stats.totalTunggakanLama)}
+                        {formatRupiah(dashboardData.stats?.totalTunggakanLama ?? 0)}
                       </div>
                     </div>
 
-                    <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
-                      <span className="text-slate-500">
-                        Total Awal: <strong className="text-slate-700">{formatRupiah(dashboardData.stats.totalTunggakanAwal || 0)}</strong>
+                    <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs">
+                      <span className="text-slate-600">
+                        Total Awal: <strong className="text-slate-800">{formatRupiah(dashboardData.stats?.totalTunggakanAwal || 0)}</strong>
                       </span>
                       <span className="text-emerald-700 font-bold">
-                        Sudah Masuk Kas: {formatRupiah(dashboardData.stats.totalTunggakanTerbayar || 0)}
+                        Sudah Masuk Kas: {formatRupiah(dashboardData.stats?.totalTunggakanTerbayar || 0)}
                       </span>
                     </div>
                   </div>
@@ -3170,27 +3292,27 @@ export default function AdminPage() {
                         </div>
                         <div>
                           <span className="text-xs font-bold text-slate-800 block">Pinjaman Kasbon Petugas</span>
-                          <span className="text-[10px] text-slate-400">Pinjaman operasional pengurus/petugas</span>
+                          <span className="text-[11px] text-slate-600">Pinjaman operasional pengurus/petugas</span>
                         </div>
                       </div>
-                      <span className="px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
-                        {dashboardData.stats.kasbonAktifCount} Petugas Berjalan
+                      <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-800 border border-slate-300">
+                        {dashboardData.stats?.kasbonAktifCount ?? 0} Petugas Berjalan
                       </span>
                     </div>
 
                     <div className="mt-4">
-                      <div className="text-[11px] text-slate-500 font-medium">Sisa Kasbon Belum Dikembalikan:</div>
+                      <div className="text-xs text-slate-600 font-medium">Sisa Kasbon Belum Dikembalikan:</div>
                       <div className="text-2xl font-black text-slate-900 tracking-tight mt-0.5">
-                        {formatRupiah(dashboardData.stats.totalKasbonAktif)}
+                        {formatRupiah(dashboardData.stats?.totalKasbonAktif ?? 0)}
                       </div>
                     </div>
 
-                    <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-[11px]">
-                      <span className="text-slate-500">
-                        Kasbon Awal: <strong className="text-slate-700">{formatRupiah(dashboardData.stats.totalKasbonAwal || 0)}</strong>
+                    <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs">
+                      <span className="text-slate-600">
+                        Kasbon Awal: <strong className="text-slate-800">{formatRupiah(dashboardData.stats?.totalKasbonAwal || 0)}</strong>
                       </span>
                       <span className="text-emerald-700 font-bold">
-                        Sudah Kembali ke Kas: {formatRupiah(dashboardData.stats.totalKasbonTerbayar || 0)}
+                        Sudah Kembali ke Kas: {formatRupiah(dashboardData.stats?.totalKasbonTerbayar || 0)}
                       </span>
                     </div>
                   </div>

@@ -294,6 +294,35 @@ export async function GET(req: NextRequest) {
           validExpenses
         );
 
+    // Hitung iuran bayar di muka periode mendatang (> activePeriodCode) agar saldo kas riil langsung jelas
+    const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    let totalPrepaidFuture = 0;
+    let countPrepaidFuture = 0;
+    const prepaidFuturePeriodsSet = new Set<string>();
+
+    if (!isAll && /^\d{4}-\d{2}$/.test(activePeriodCode)) {
+      const normActive = normalizePeriodCode(activePeriodCode);
+      validIncomes.forEach((inc) => {
+        if (!isIuranBulananCategory(inc.kategori)) return;
+        const bList = Array.isArray(inc.bulan) ? inc.bulan : inc.bulan ? [String(inc.bulan)] : [];
+        const normMonths = bList
+          .map((b) => normalizePeriodCode(b))
+          .filter((b) => /^\d{4}-\d{2}$/.test(b));
+        if (normMonths.length > 0 && normMonths.every((m) => m > normActive)) {
+          totalPrepaidFuture += Number(inc.nominal) || 0;
+          countPrepaidFuture += 1;
+          normMonths.forEach((m) => prepaidFuturePeriodsSet.add(m));
+        }
+      });
+    }
+
+    const prepaidFuturePeriods = Array.from(prepaidFuturePeriodsSet).sort();
+    const prepaidFutureLabels = prepaidFuturePeriods.map((p) => {
+      const [py, pm] = p.split('-');
+      const mIdx = parseInt(pm, 10) - 1;
+      return `${MONTH_NAMES_SHORT[mIdx] || pm} ${py}`;
+    });
+
     const periodePemasukanLabel = isAll ? `Semua Bulan (${requestedYear})` : getPeriodLabel(normalizePeriodCode(activePeriodCode));
 
     const activeResidents = db.residents.filter((r) => r.status === 'Aktif');
@@ -591,6 +620,17 @@ export async function GET(req: NextRequest) {
       }
     });
 
+    const expCatMap: Record<string, { kategori: string; nominal: number; count: number }> = {};
+    periodExpenses.forEach((exp) => {
+      const katName = (exp.kategori || 'Lainnya').trim();
+      if (!expCatMap[katName]) {
+        expCatMap[katName] = { kategori: katName, nominal: 0, count: 0 };
+      }
+      expCatMap[katName].nominal += Number(exp.nominal) || 0;
+      expCatMap[katName].count += 1;
+    });
+    const pengeluaranKategoriBreakdown = Object.values(expCatMap).sort((a, b) => b.nominal - a.nominal);
+
     return NextResponse.json({
       success: true,
       stats: {
@@ -598,6 +638,10 @@ export async function GET(req: NextRequest) {
         saldoKas,
         saldoAwal: db.settings.saldoAwal,
         saldoAwalPeriode,
+        totalPrepaidFuture,
+        countPrepaidFuture,
+        prepaidFuturePeriods,
+        prepaidFutureLabels,
         latestRolloverPeriod: latestRolloverPeriod || activePeriodCode,
         totalPemasukan: totalPemasukanPeriode,
         totalPemasukanPeriode,
@@ -617,6 +661,7 @@ export async function GET(req: NextRequest) {
         totalPengeluaranPeriode,
         totalPengeluaranTahun,
         totalPengeluaranAllTime: totalExpensesAllTime,
+        pengeluaranKategoriBreakdown,
         periodeAktif: activePeriodCode,
         periodeLabel: periodePemasukanLabel,
         periodePemasukanLabel,

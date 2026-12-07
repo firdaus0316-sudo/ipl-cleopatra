@@ -1158,6 +1158,17 @@ export default function PublicPage() {
                         <div className="text-2xl sm:text-3xl font-black text-emerald-600 mt-2 tracking-tight">
                           {formatRupiah(transparencyData?.summary?.saldoAkhir ?? saldoKas)}
                         </div>
+                        {(transparencyData?.activePeriod?.prepaidFutureTotal || 0) > 0 && (
+                          <div className="mt-1.5 inline-flex flex-wrap items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800">
+                            <span>
+                              Termasuk iuran muka (
+                              {Array.isArray(transparencyData?.activePeriod?.prepaidFutureLabels) && transparencyData.activePeriod.prepaidFutureLabels.length > 0
+                                ? transparencyData.activePeriod.prepaidFutureLabels.join(', ')
+                                : 'periode depan'}
+                              ): +{formatRupiah(transparencyData?.activePeriod?.prepaidFutureTotal ?? 0)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 mt-2 pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
                         <span>Saldo Awal {activePeriodLabel}:</span>

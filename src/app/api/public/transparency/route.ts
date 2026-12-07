@@ -210,6 +210,32 @@ export async function GET() {
     const periodTotalExpenses = periodExpenses.reduce((sum, e) => sum + (Number(e.nominal) || 0), 0);
     const periodSaldoAkhir = activePeriodSaldoAwal + periodTotalIncomes - periodTotalExpenses;
 
+    let periodPrepaidFutureTotal = 0;
+    let periodPrepaidFutureCount = 0;
+    const periodPrepaidPeriodsSet = new Set<string>();
+    if (/^\d{4}-\d{2}$/.test(activePeriodCode)) {
+      const normActive = normalizePeriodCode(activePeriodCode);
+      validIncomes.forEach((inc) => {
+        if (!isIuranBulananCategory(inc.kategori)) return;
+        const bList = Array.isArray(inc.bulan) ? inc.bulan : inc.bulan ? [String(inc.bulan)] : [];
+        const normMonths = bList
+          .map((b) => normalizePeriodCode(b))
+          .filter((b) => /^\d{4}-\d{2}$/.test(b));
+        if (normMonths.length > 0 && normMonths.every((m) => m > normActive)) {
+          periodPrepaidFutureTotal += Number(inc.nominal) || 0;
+          periodPrepaidFutureCount += 1;
+          normMonths.forEach((m) => periodPrepaidPeriodsSet.add(m));
+        }
+      });
+    }
+    const periodPrepaidFutureLabels = Array.from(periodPrepaidPeriodsSet)
+      .sort()
+      .map((p) => {
+        const [py, pm] = p.split('-');
+        const mIdx = parseInt(pm, 10) - 1;
+        return `${MONTH_NAMES_SHORT[mIdx] || pm} ${py}`;
+      });
+
     const periodExpenseByCategory: Record<string, number> = {};
     for (const exp of periodExpenses) {
       const cat = exp.kategori || 'Lainnya';
@@ -452,6 +478,9 @@ export async function GET() {
         totalPemasukan: periodTotalIncomes,
         totalPengeluaran: periodTotalExpenses,
         saldoAkhir: periodSaldoAkhir,
+        prepaidFutureTotal: periodPrepaidFutureTotal,
+        prepaidFutureCount: periodPrepaidFutureCount,
+        prepaidFutureLabels: periodPrepaidFutureLabels,
         expenseByCategory: periodExpenseByCategory,
         incomeByCategory: periodIncomeByCategory,
         expenses: periodExpenseItems,
