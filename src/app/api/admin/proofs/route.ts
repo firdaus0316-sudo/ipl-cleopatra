@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb, addLog } from '@/lib/db';
 import { IncomeTransaction, DansosEntry } from '@/types';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
-import { isIuranBulananCategory, isDansosProofCategory, safeNumber, safeTimestamp } from '@/lib/format';
+import { isIuranBulananCategory, isDansosProofCategory, safeNumber, safeTimestamp, compareChronologicalAsc } from '@/lib/format';
 import {
   appendDansosToSheet,
   appendIncomesToSheet,
@@ -85,12 +85,12 @@ export async function GET(req: NextRequest) {
     syncAllDbNamesWithMaster(db);
     let proofs = [...(db.proofs || [])];
 
-    // Urutkan terbaru di atas, dan prioritaskan status "Menunggu Verifikasi" paling atas
-    proofs.reverse().sort((a, b) => {
+    // Urutkan kronologis menaik (orang pertama di atas), dan prioritaskan status "Menunggu Verifikasi" paling atas
+    proofs.sort((a, b) => {
       const rank = (s: string) => (s === 'Menunggu Verifikasi' ? 0 : s === 'Ditolak' ? 1 : 2);
       const diff = rank(a.status) - rank(b.status);
       if (diff !== 0) return diff;
-      return safeTimestamp(b.createdAt) - safeTimestamp(a.createdAt);
+      return compareChronologicalAsc(a, b);
     });
 
     if (status && status !== 'Semua') {

@@ -1,5 +1,5 @@
 import { Resident, IncomeTransaction, ExpenseTransaction, SaldoAwalEntry, TunggakanLamaEntry, KasbonEntry, ProofSubmission, DatabaseSchema, PembayaranRecord, DansosEntry, DansosSummary, BudgetingEntry, BudgetingSummary } from '@/types';
-import { normalizeBlokCode, normalizeIncomeCategory, isIuranBulananCategory, isPemindahanDansosCategory, isPemindahanBudgetingCategory, isDansosProofCategory } from '@/lib/format';
+import { normalizeBlokCode, normalizeIncomeCategory, isIuranBulananCategory, isPemindahanDansosCategory, isPemindahanBudgetingCategory, isDansosProofCategory, compareChronologicalAsc } from '@/lib/format';
 import { spawn } from 'child_process';
 
 export const SHEET_ID = '1CzNnjH8-j8XR6UkQcP2qtFAY2jX28IVJoVWGeXJkxIw';
@@ -109,6 +109,24 @@ export function parseDateFlexible(str?: string): string {
   }
 
   return new Date().toISOString().slice(0, 10);
+}
+
+export function parseDateTimeFlexible(str?: string): string {
+  const datePart = parseDateFlexible(str);
+  if (!str) return `${datePart}T00:00:00+07:00`;
+  const trimmed = str.trim();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})$/.test(trimmed)) {
+    const ms = Date.parse(trimmed.replace(' ', 'T'));
+    if (Number.isFinite(ms)) return new Date(ms).toISOString();
+  }
+  const timeMatch = trimmed.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/);
+  if (timeMatch) {
+    const hh = timeMatch[1].padStart(2, '0');
+    const mm = timeMatch[2].padStart(2, '0');
+    const ss = (timeMatch[3] || '00').padStart(2, '0');
+    return `${datePart}T${hh}:${mm}:${ss}+07:00`;
+  }
+  return `${datePart}T00:00:00+07:00`;
 }
 
 export async function fetchCsvByGid(gid: string, maxRetries = 1): Promise<string> {
@@ -337,15 +355,15 @@ export async function fetchSaldoAwalFromSheet(): Promise<{
         keterangan: keterangan || 'Saldo Awal Mutasi',
         jumlah,
         transaksiId,
-        createdAt: new Date().toISOString(),
+        createdAt: parseDateTimeFlexible(tanggalRaw),
       });
     }
 
-    // Urutkan riwayat dari periode terbaru ke terlama agar mutasi terakhir muncul di paling atas
+    // Urutkan riwayat secara kronologis menaik (terlama ke terbaru)
     entries.sort((a, b) => {
-      const pCmp = (b.periode || '').localeCompare(a.periode || '');
+      const pCmp = (a.periode || '').localeCompare(b.periode || '');
       if (pCmp !== 0) return pCmp;
-      return (b.tanggal || '').localeCompare(a.tanggal || '');
+      return compareChronologicalAsc(a, b);
     });
 
     const resolvedBaseSaldo = baseSaldoAwal ?? firstValidSaldo ?? 11745000;
@@ -498,7 +516,7 @@ export async function fetchIncomesFromSheet(): Promise<{ success: boolean; incom
             buktiId,
             status: isVoid ? 'Dibatalkan' : 'Sah',
             catatan: `Iuran Periode ${mCode} (${idx + 1}/${numMonths})`,
-            createdAt: new Date().toISOString(),
+            createdAt: parseDateTimeFlexible(waktu),
           });
         });
       } else {
@@ -513,7 +531,7 @@ export async function fetchIncomesFromSheet(): Promise<{ success: boolean; incom
           nominal,
           buktiId,
           status: isVoid ? 'Dibatalkan' : 'Sah',
-          createdAt: new Date().toISOString(),
+          createdAt: parseDateTimeFlexible(waktu),
         });
       }
     }
@@ -636,7 +654,7 @@ export async function fetchExpensesFromSheet(): Promise<{ success: boolean; expe
         buktiUrl: matchedStrukUrl ? getDirectGoogleDriveImageUrl(matchedStrukUrl) : undefined,
         driveUrl: matchedStrukUrl || undefined,
         status: isVoid ? 'Dibatalkan' : 'Sah',
-        createdAt: new Date().toISOString(),
+        createdAt: parseDateTimeFlexible(waktu),
       });
     }
 
@@ -879,18 +897,19 @@ export async function fetchPelunasanHistoryMapFromSheet(): Promise<Map<string, P
 
       const list = map.get(refId) || [];
       if (!list.some((r) => r.id === pelId)) {
-        list.unshift({
+        list.push({
           id: pelId,
           tanggal: parseDateFlexible(waktu),
           nominal: nom,
           metode: 'Transfer',
           catatan: `${jenis} (Sisa setelah bayar: Rp ${sisa.toLocaleString('id-ID')})`,
           incomeId: txId || undefined,
-          createdAt: parseDateFlexible(waktu),
+          createdAt: parseDateTimeFlexible(waktu),
         });
         map.set(refId, list);
       }
     }
+    map.forEach((list) => list.sort(compareChronologicalAsc));
   } catch (err) {
     console.warn('fetchPelunasanHistoryMapFromSheet error:', err);
   }
@@ -1009,7 +1028,7 @@ export async function fetchProofsFromSheet(): Promise<{ success: boolean; proofs
         catatanWarga: keterangan,
         status,
         adminNote,
-        createdAt: parseDateFlexible(waktuUpload),
+        createdAt: parseDateTimeFlexible(waktuUpload),
         verifiedAt,
         verifiedBy,
         transactionId,
@@ -2686,7 +2705,7 @@ export async function fetchDansosFromSheets(
           buktiUrl: rawUrl ? getDirectGoogleDriveImageUrl(rawUrl) : undefined,
           driveUrl: rawUrl || undefined,
           sourceExpenseId: jenis === 'pemindahan' ? (refCol || rowId) : undefined,
-          createdAt: parseDateFlexible(tglRaw),
+          createdAt: parseDateTimeFlexible(tglRaw),
         });
       }
     }
@@ -2752,12 +2771,16 @@ export async function fetchDansosFromSheets(
           status: 'Sah',
           buktiUrl: rawUrl ? getDirectGoogleDriveImageUrl(rawUrl) : undefined,
           driveUrl: rawUrl || undefined,
-          createdAt: parseDateFlexible(waktu),
+          createdAt: parseDateTimeFlexible(waktu),
         });
       }
     }
 
-    entries.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
+    entries.sort((a, b) => {
+      if (a.jenis === 'saldo_awal' && b.jenis !== 'saldo_awal') return -1;
+      if (a.jenis !== 'saldo_awal' && b.jenis === 'saldo_awal') return 1;
+      return compareChronologicalAsc(a, b);
+    });
 
     return {
       success: true,
@@ -3008,7 +3031,7 @@ export async function fetchBudgetingFromSheets(
       });
     }
 
-    entries.sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime());
+    entries.sort(compareChronologicalAsc);
 
     return {
       success: true,

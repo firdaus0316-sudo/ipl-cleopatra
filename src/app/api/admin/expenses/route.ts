@@ -3,7 +3,7 @@ import { getDb, saveDb, addLog } from '@/lib/db';
 import { ExpenseTransaction } from '@/types';
 import { uploadToGoogleDrive } from '@/lib/driveUpload';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
-import { safeTimestamp } from '@/lib/format';
+import { safeTimestamp, compareChronologicalAsc } from '@/lib/format';
 import {
   appendExpenseToSheet,
   appendBuktiStrukToSheet,
@@ -105,7 +105,7 @@ export async function GET(req: NextRequest) {
       console.warn('Kasbon reconciliation error:', err);
     }
 
-    expenses.sort((a, b) => safeTimestamp(b.tanggal) - safeTimestamp(a.tanggal));
+    expenses.sort(compareChronologicalAsc);
     return NextResponse.json({ success: true, data: expenses });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

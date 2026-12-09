@@ -391,3 +391,37 @@ export function safeTimestamp(val: unknown): number {
   const ms = new Date(String(val)).getTime();
   return Number.isFinite(ms) ? ms : 0;
 }
+
+/**
+ * Mengekstrak kunci tanggal YYYY-MM-DD untuk sorting kronologis agar urutan tanggal konsisten.
+ */
+function extractSortableDateKey(val: unknown): string {
+  if (!val) return '';
+  const s = String(val).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  const ms = safeTimestamp(s);
+  if (ms > 0) return new Date(ms).toISOString().slice(0, 10);
+  return '';
+}
+
+/**
+ * Pembanding kronologis menaik (terlama / orang pertama -> terbaru) berdasarkan tanggal lalu waktu.
+ */
+export function compareChronologicalAsc(
+  a: { tanggal?: unknown; tglBackdate?: unknown; date?: unknown; createdAt?: unknown; timestamp?: unknown; verifiedAt?: unknown },
+  b: { tanggal?: unknown; tglBackdate?: unknown; date?: unknown; createdAt?: unknown; timestamp?: unknown; verifiedAt?: unknown }
+): number {
+  const dateA = extractSortableDateKey(a.tanggal ?? a.tglBackdate ?? a.date ?? a.createdAt ?? a.timestamp);
+  const dateB = extractSortableDateKey(b.tanggal ?? b.tglBackdate ?? b.date ?? b.createdAt ?? b.timestamp);
+  if (dateA && dateB && dateA !== dateB) return dateA.localeCompare(dateB);
+  if (dateA !== dateB) return dateA ? -1 : 1;
+
+  const tsA = safeTimestamp(a.createdAt ?? a.timestamp ?? a.tanggal ?? a.tglBackdate ?? a.date ?? a.verifiedAt);
+  const tsB = safeTimestamp(b.createdAt ?? b.timestamp ?? b.tanggal ?? b.tglBackdate ?? b.date ?? b.verifiedAt);
+  if (tsA !== tsB) return tsA - tsB;
+
+  return 0;
+}

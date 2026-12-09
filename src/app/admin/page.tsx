@@ -61,6 +61,7 @@ import {
   splitProofByPeriod,
   isDansosProofCategory,
   normalizeIncomeCategory,
+  compareChronologicalAsc,
 } from '@/lib/format';
 import {
   ProofSubmission,
@@ -4323,7 +4324,7 @@ export default function AdminPage() {
               dateLabel.includes(qExp) ||
               String(exp.nominal || '').includes(qExp.replace(/[^0-9]/g, '') || qExp)
             );
-          });
+          }).sort(compareChronologicalAsc);
 
           const totalAllSah = expenses
             .filter((e) => e.status === 'Sah')
@@ -4673,7 +4674,7 @@ export default function AdminPage() {
               }
             }
             return true;
-          });
+          }).sort(compareChronologicalAsc);
 
           const totalAllIncomeSah = incomes
             .filter((i) => i.status === 'Sah')

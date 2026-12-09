@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb } from '@/lib/db';
-import { MONTH_NAMES_ID, normalizePeriodCode, isIncomeInPeriod, matchIncomeToResident, isIuranBulananCategory, classifyIncomeBucket, safeTimestamp } from '@/lib/format';
+import { MONTH_NAMES_ID, normalizePeriodCode, isIncomeInPeriod, matchIncomeToResident, isIuranBulananCategory, classifyIncomeBucket, safeTimestamp, compareChronologicalAsc } from '@/lib/format';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
 import {
   fetchKasbonFromSheet,
@@ -567,8 +567,8 @@ export async function GET(req: NextRequest) {
       status: exp.status,
     }));
     const combinedTransactions = [...txIncomes, ...txExpenses]
-      .sort((a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime())
-      .slice(0, 8);
+      .sort(compareChronologicalAsc)
+      .slice(-8);
 
     // Rincian Pemasukan Terpisah berdasarkan Bucket (Iuran Bulanan vs Bayar Tunggakan vs Pengembalian Kasbon vs Kategori Non-Bulanan)
     let pemasukanIuranBulanan = 0;

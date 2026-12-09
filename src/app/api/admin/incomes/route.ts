@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb, addLog } from '@/lib/db';
 import { IncomeTransaction } from '@/types';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
-import { isIuranBulananCategory, normalizeIncomeCategory, safeTimestamp } from '@/lib/format';
+import { isIuranBulananCategory, normalizeIncomeCategory, safeTimestamp, compareChronologicalAsc } from '@/lib/format';
 import {
   appendIncomesToSheet,
   deleteIncomeFromSheet,
@@ -59,11 +59,7 @@ export async function GET(req: NextRequest) {
     syncAllDbNamesWithMaster(db);
     incomes = db.incomes || [];
 
-    incomes.sort((a, b) => {
-      const timeB = safeTimestamp(b.createdAt || b.tanggal);
-      const timeA = safeTimestamp(a.createdAt || a.tanggal);
-      return timeB - timeA;
-    });
+    incomes.sort(compareChronologicalAsc);
     return NextResponse.json({ success: true, data: incomes });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

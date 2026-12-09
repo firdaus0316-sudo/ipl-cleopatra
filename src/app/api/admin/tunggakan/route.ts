@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb, addLog } from '@/lib/db';
 import { IncomeTransaction, PembayaranRecord, TunggakanLamaEntry } from '@/types';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
+import { compareChronologicalAsc } from '@/lib/format';
 import {
   appendIncomesToSheet,
   appendTunggakanLamaToSheet,
@@ -54,11 +55,23 @@ export async function GET(req: NextRequest) {
         });
       }
       syncAllDbNamesWithMaster(db);
-      tunggakanList = db.tunggakanLama || [];
+      tunggakanList = (db.tunggakanLama || []).slice().sort(compareChronologicalAsc);
+      tunggakanList.forEach((t) => {
+        if (t.riwayatPembayaran && t.riwayatPembayaran.length > 1) {
+          t.riwayatPembayaran.sort(compareChronologicalAsc);
+        }
+      });
       saveDb(db);
     } catch (e) {
       console.warn('Gagal fetch live tunggakan dari sheet:', e);
     }
+
+    tunggakanList = tunggakanList.slice().sort(compareChronologicalAsc);
+    tunggakanList.forEach((t) => {
+      if (t.riwayatPembayaran && t.riwayatPembayaran.length > 1) {
+        t.riwayatPembayaran.sort(compareChronologicalAsc);
+      }
+    });
 
     return NextResponse.json({
       success: true,

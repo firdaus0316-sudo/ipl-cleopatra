@@ -3,7 +3,7 @@ import ExcelJS from 'exceljs';
 import fs from 'fs';
 import path from 'path';
 import { getDb } from '@/lib/db';
-import { formatDateIndo, MONTH_NAMES_ID, normalizePeriodCode, isIncomeInPeriod } from '@/lib/format';
+import { formatDateIndo, MONTH_NAMES_ID, normalizePeriodCode, isIncomeInPeriod, compareChronologicalAsc } from '@/lib/format';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
 import {
   fetchResidentsFromSheet,
@@ -81,9 +81,13 @@ export async function GET(req: NextRequest) {
     const validIncomes = mappedIncomes.filter((i) => i.status === 'Sah');
     const validExpenses = db.expenses.filter((e) => e.status === 'Sah');
 
-    // Filter per selected period
-    const reportIncomes = validIncomes.filter((i) => isIncomeInPeriod(i, requestedTargetPeriod, requestedYear));
-    const reportExpenses = validExpenses.filter((e) => isExpenseInPeriod(e, requestedTargetPeriod, requestedYear));
+    // Filter per selected period & urutkan kronologis menaik
+    const reportIncomes = validIncomes
+      .filter((i) => isIncomeInPeriod(i, requestedTargetPeriod, requestedYear))
+      .sort(compareChronologicalAsc);
+    const reportExpenses = validExpenses
+      .filter((e) => isExpenseInPeriod(e, requestedTargetPeriod, requestedYear))
+      .sort(compareChronologicalAsc);
 
     // Compute 12-month running cashflow
     let currentRunningSaldo = db.settings.saldoAwal || 0;

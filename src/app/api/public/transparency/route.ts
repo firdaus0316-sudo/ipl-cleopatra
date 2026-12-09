@@ -7,6 +7,7 @@ import {
   isIuranBulananCategory,
   isIncomeInPeriod,
   safeTimestamp,
+  compareChronologicalAsc,
 } from '@/lib/format';
 import {
   fetchIncomesFromSheet,
@@ -250,7 +251,7 @@ export async function GET() {
 
     const periodExpenseItems = periodExpenses
       .slice()
-      .sort((a, b) => safeTimestamp(b.tanggal) - safeTimestamp(a.tanggal))
+      .sort(compareChronologicalAsc)
       .map((e) => ({
         id: e.id,
         tanggal: e.tanggal,
@@ -416,8 +417,8 @@ export async function GET() {
     // Recent public expenses
     const recentExpenses = validExpenses
       .slice()
-      .sort((a, b) => safeTimestamp(b.tanggal) - safeTimestamp(a.tanggal))
-      .slice(0, 15)
+      .sort(compareChronologicalAsc)
+      .slice(-15)
       .map((e) => ({
         id: e.id,
         tanggal: e.tanggal,
@@ -431,8 +432,8 @@ export async function GET() {
     // Recent public incomes
     const recentIncomes = validIncomes
       .slice()
-      .sort((a, b) => safeTimestamp(b.tanggal) - safeTimestamp(a.tanggal))
-      .slice(0, 15)
+      .sort(compareChronologicalAsc)
+      .slice(-15)
       .map((i) => ({
         id: i.id,
         tanggal: i.tanggal,

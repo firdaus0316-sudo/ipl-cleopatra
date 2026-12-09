@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
-import { splitProofByPeriod } from '@/lib/format';
+import { splitProofByPeriod, compareChronologicalAsc } from '@/lib/format';
 import {
   fetchProofsFromSheet,
   fetchIncomesFromSheet,
@@ -45,9 +45,7 @@ export async function GET(req: NextRequest) {
     syncAllDbNamesWithMaster(db);
     let proofs = [...(db.proofs || [])];
 
-    // Urutkan terbaru di atas (reverse dari urutan baris Google Sheet) sebelum slice
-    proofs.reverse();
-
+    // Urutkan kronologis menaik (orang pertama di atas), dan prioritaskan Menunggu Verifikasi di paling atas
     if (q) {
       proofs = proofs.filter(
         (p) =>
@@ -58,17 +56,14 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // Return safe projection for public view (prioritaskan Menunggu Verifikasi di paling atas)
     proofs.sort((a, b) => {
       const rank = (s: string) => (s === 'Menunggu Verifikasi' ? 0 : 1);
       const diff = rank(a.status) - rank(b.status);
       if (diff !== 0) return diff;
-      const tA = new Date(a.createdAt || 0).getTime();
-      const tB = new Date(b.createdAt || 0).getTime();
-      return (isNaN(tB) ? 0 : tB) - (isNaN(tA) ? 0 : tA);
+      return compareChronologicalAsc(a, b);
     });
 
-    const safeList = proofs.slice(0, 50).flatMap((p) => {
+    const safeList = proofs.slice(0, 500).flatMap((p) => {
       const slices = splitProofByPeriod(p);
       return slices.map((s) => ({
         id: s.totalSlices > 1 ? `${p.id} (${s.sliceIndex + 1}/${s.totalSlices})` : p.id,
@@ -96,9 +91,10 @@ export async function GET(req: NextRequest) {
             i.status === 'Sah' &&
             (i.sumber.toLowerCase().includes(q) || (i.catatan && i.catatan.toLowerCase().includes(q)))
         )
-        .slice(0, 20);
+        .sort(compareChronologicalAsc)
+        .slice(-50);
 
-      const existingProofIds = new Set(proofs.slice(0, 50).map((p) => p.id));
+      const existingProofIds = new Set(proofs.slice(0, 500).map((p) => p.id));
 
       matchingIncomes.forEach((inc) => {
         // Jangan duplikasi jika buktiId sudah ada di list
@@ -110,7 +106,7 @@ export async function GET(req: NextRequest) {
         const rName = match?.[1]?.trim() || inc.sumber;
         const rBlok = match?.[2]?.trim() || '';
 
-        safeList.unshift({
+        safeList.push({
           id: inc.id,
           residentName: rName,
           blok: rBlok,
@@ -119,10 +115,17 @@ export async function GET(req: NextRequest) {
           nominal: inc.nominal,
           status: 'Terverifikasi' as const,
           adminNote: inc.catatan || 'Pembayaran resmi tercatat di kas RT',
-          createdAt: inc.tanggal,
+          createdAt: inc.createdAt || inc.tanggal,
           verifiedAt: inc.tanggal,
           buktiUrl: '',
         });
+      });
+
+      safeList.sort((a, b) => {
+        const rank = (s: string) => (s === 'Menunggu Verifikasi' ? 0 : 1);
+        const diff = rank(a.status) - rank(b.status);
+        if (diff !== 0) return diff;
+        return compareChronologicalAsc(a, b);
       });
     }
 

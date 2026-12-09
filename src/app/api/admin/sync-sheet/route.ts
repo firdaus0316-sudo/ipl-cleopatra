@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb, addLog } from '@/lib/db';
 import { syncAllGoogleSheetsData, syncAllDbNamesWithMaster } from '@/lib/googleSheet';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
+import { compareChronologicalAsc } from '@/lib/format';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -54,9 +55,7 @@ export async function POST(req: NextRequest) {
         );
       });
 
-      db.incomes = [...result.incomes, ...localOnlyIncomes].sort(
-        (a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime()
-      );
+      db.incomes = [...result.incomes, ...localOnlyIncomes].sort(compareChronologicalAsc);
     }
 
     // 4. Data Pengeluaran
@@ -71,9 +70,7 @@ export async function POST(req: NextRequest) {
         );
       });
 
-      db.expenses = [...result.expenses, ...localOnlyExpenses].sort(
-        (a, b) => new Date(b.tanggal).getTime() - new Date(a.tanggal).getTime()
-      );
+      db.expenses = [...result.expenses, ...localOnlyExpenses].sort(compareChronologicalAsc);
     }
 
     // 5. Tunggakan Lama - Pertahankan riwayat pembayaran lokal yang sudah dicatat & tunggakan baru lokal

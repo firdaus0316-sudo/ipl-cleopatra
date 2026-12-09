@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb, saveDb, addLog } from '@/lib/db';
 import { IncomeTransaction, ExpenseTransaction, KasbonEntry, PembayaranRecord } from '@/types';
 import { isAdminAuthenticated, unauthorizedAdminResponse } from '@/lib/adminAuth';
+import { compareChronologicalAsc } from '@/lib/format';
 import {
   appendIncomesToSheet,
   appendKasbonToSheet,
@@ -51,11 +52,33 @@ export async function GET(req: NextRequest) {
         });
       }
       syncAllDbNamesWithMaster(db);
-      kasbonList = db.kasbon || [];
+      kasbonList = (db.kasbon || []).slice().sort((a, b) =>
+        compareChronologicalAsc(
+          { tanggal: a.tglBackdate || a.timestamp, createdAt: a.timestamp },
+          { tanggal: b.tglBackdate || b.timestamp, createdAt: b.timestamp }
+        )
+      );
+      kasbonList.forEach((k) => {
+        if (k.riwayatPembayaran && k.riwayatPembayaran.length > 1) {
+          k.riwayatPembayaran.sort(compareChronologicalAsc);
+        }
+      });
       saveDb(db);
     } catch (e) {
       console.warn('Gagal fetch live kasbon dari sheet:', e);
     }
+
+    kasbonList = kasbonList.slice().sort((a, b) =>
+      compareChronologicalAsc(
+        { tanggal: a.tglBackdate || a.timestamp, createdAt: a.timestamp },
+        { tanggal: b.tglBackdate || b.timestamp, createdAt: b.timestamp }
+      )
+    );
+    kasbonList.forEach((k) => {
+      if (k.riwayatPembayaran && k.riwayatPembayaran.length > 1) {
+        k.riwayatPembayaran.sort(compareChronologicalAsc);
+      }
+    });
 
     return NextResponse.json({
       success: true,
